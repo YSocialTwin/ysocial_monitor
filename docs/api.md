@@ -1,6 +1,6 @@
 # Remote API
 
-`ysocial-monitor serve` publishes the last saved sample as JSON, for the [Android app](https://github.com/YSocialTwin/ysocial_monitor_app). It is off unless you start it. It reads `metrics.db` only: it never opens the YSocial database, writes nothing and has no commands.
+`ysocial-monitor serve` publishes the last saved sample as JSON, for the [Android app](https://github.com/YSocialTwin/ysocial_monitor_app). It is off unless you start it. It writes nothing to YSocial and has no commands. With server-made tokens it reads `metrics.db` only; [password login](#password-login) also reads accounts and sharing from the dashboard database.
 
 The collector must be running, as the same account and profile (`run`, `collect` or the systemd service).
 
@@ -15,9 +15,36 @@ ysocial-monitor --profile study serve --host 10.0.0.1
 
 To keep it running, see [`examples/ysocial-monitor-api@.service`](../examples/ysocial-monitor-api@.service).
 
+## Password login
+
+Users can sign in from the app with their YSocial e-mail and password. It needs HTTPS:
+
+```bash
+ysocial-monitor --profile study cert      # creates the certificate and prints the two settings
+```
+
+```toml
+api_login = true
+api_token_days = 90
+```
+
+The password is checked against the YSocial hash and never stored: the app receives a token. Each account sees what it sees in YSocial:
+
+| Role | Experiments |
+| --- | --- |
+| `admin` | All |
+| `researcher` | Own, shared with them, and the groups of those shared with them |
+| Others | Login refused |
+
+Queue estimates (computed over everyone's experiments) and loaded Ollama models are shown to administrators only. Machine resources and system alerts are visible to all accounts.
+
+A token stops working after `api_token_days`, when the password changes, or when the account is removed or loses its role. Ten failed attempts block an address for a minute and an e-mail for a quarter of an hour. On plain HTTP login stays off (loopback excepted).
+
+To limit a token to an account without a password: `token add NAME --user EMAIL`. A token without `--user` sees everything.
+
 ## HTTPS
 
-Plain HTTP relies entirely on the network for confidentiality: use it only inside a VPN you trust. For TLS, create a certificate and set the two options:
+Plain HTTP relies entirely on the network for confidentiality: use it only inside a VPN you trust. `ysocial-monitor cert` creates a self-signed certificate (with `openssl`), or make one yourself:
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj /CN=ysocial-monitor \
@@ -30,17 +57,19 @@ api_tls_cert = "~/.config/ysocial-monitor/api.pem"
 api_tls_key = "~/.config/ysocial-monitor/api.key"
 ```
 
-`serve` prints the certificate SHA-256 fingerprint at start. Enter it in the app profile: the app then accepts that certificate only.
+`serve` prints the certificate SHA-256 fingerprint at start. In the app, **Read certificate** shows the fingerprint it receives: compare the two and confirm; the app then accepts that certificate only.
 
 ## Endpoints
 
-All require `Authorization: Bearer <token>` and accept `GET` only.
+All require `Authorization: Bearer <token>`, except login.
 
 | Path | Content |
 | --- | --- |
+| `POST /api/v1/login` | `{"email", "password", "device"}` → `{"token", "expires", "user"}` |
+| `POST /api/v1/logout` | Revokes the login token used |
 | `/api/v1/status` | Sample time and age, counts, scheduler, machine resources with one hour of history, alerts, experiment summaries |
 | `/api/v1/experiments/<id>` | One experiment, with statistics, trend and clients |
 
-Errors are `{"error": "..."}` with status 401 (token), 404, 429 (ten failed attempts in a minute from one address) or 503 (no sample yet).
+Errors are `{"error": "..."}` with status 400, 401 (token or password), 403 (login off), 404, 429 (ten failed attempts in a minute from one address) or 503 (no sample yet).
 
 Responses include experiment, group, client and model names. They leave out paths, database references, process IDs, process lists and logs. New fields may be added within `v1`; removing or changing one requires `v2`.

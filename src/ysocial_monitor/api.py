@@ -1,4 +1,10 @@
-"""Read-only HTTP API over the saved sample. It opens metrics.db only, never writes and never runs commands."""
+"""Read-only HTTP API over the saved sample. It never writes to YSocial and never runs commands.
+
+Tokens made on the server see everything from metrics.db alone. Tokens tied to a YSocial account
+(login, or `token add --user`) also read dashboard.db to apply that account's visibility.
+"""
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import ipaddress
@@ -8,18 +14,23 @@ import re
 import secrets
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, engine as E
+from . import __version__, accounts, engine as E
 
 API = 1
 TOKEN_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}"
 MAX_CONNECTIONS = 32
 MAX_FAILURES = 10          # per address and minute
+MAX_ACCOUNT_FAILURES = 10  # per e-mail address and quarter of an hour
+MAX_LOGINS = 10            # login tokens kept per account
+MAX_BODY = 4096
+DUMMY_HASH = "scrypt:32768:8:1$none$" + "0" * 128
 SYSTEM_ALERTS = {
     "Interfaccia web non risponde": "web_down",
     "Archivio assente o UUID inatteso": "archive_missing",
@@ -55,38 +66,90 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def manage_tokens(state, action, name):
-    tokens = load_tokens(state)
-    if action == "list":
-        for key, value in sorted(tokens.items()):
-            print(key, time.strftime("%Y-%m-%d %H:%M", time.localtime(value["created"])))
-        return
-    if action not in ("add", "revoke") or not name or not re.fullmatch(TOKEN_NAME, name):
-        raise ValueError("Use: token add NAME | token list | token revoke NAME")
-    if action == "add":
-        if name in tokens:
-            raise ValueError("A token with this name exists: revoke it first")
-        token = secrets.token_urlsafe(32)
-        tokens[name] = dict(hash=digest(token), created=time.time())
+@contextlib.contextmanager
+def changing(state):
+    """Serialise token changes between the server threads and the command line."""
+    with (state / "tokens.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        tokens = load_tokens(state)
+        yield tokens
         save_tokens(state, tokens)
+
+
+def manage_tokens(state, action, name, user=None):
+    if action == "list":
+        for key, value in sorted(load_tokens(state).items()):
+            print(key, time.strftime("%Y-%m-%d %H:%M", time.localtime(value["created"])),
+                  value.get("email", "(full access)"))
+        return
+    if action not in ("add", "revoke") or not name or (action == "add" and not re.fullmatch(TOKEN_NAME, name)):
+        raise ValueError("Use: token add NAME [--user EMAIL] | token list | token revoke NAME")
+    if action == "add":
+        record = {}
+        if user:
+            account = accounts.find(email=user)
+            if not account or account["role"] not in accounts.ROLES:
+                raise ValueError("No YSocial admin or researcher with this e-mail")
+            record = dict(user=account["id"], email=account["email"])
+        with changing(state) as tokens:
+            if name in tokens:
+                raise ValueError("A token with this name exists: revoke it first")
+            token = secrets.token_urlsafe(32)
+            tokens[name] = dict(hash=digest(token), created=time.time(), **record)
         print(token)
         print("Shown only once: copy it into the app now.", file=sys.stderr)
     else:
-        if tokens.pop(name, None) is None:
-            raise ValueError("No token with this name")
-        save_tokens(state, tokens)
+        with changing(state) as tokens:
+            if tokens.pop(name, None) is None:
+                raise ValueError("No token with this name")
         print(f"Revoked {name}")
 
 
 def authorised(state, header):
+    """Return (token name, experiment ids or None for all, account) or None."""
     if not header or not header.startswith("Bearer "):
         return None
     given = digest(header[7:].strip())
     found = None
     for name, value in load_tokens(state).items():
         if hmac.compare_digest(given, value["hash"]):
-            found = name
-    return found
+            found = name, value
+    if not found:
+        return None
+    name, record = found
+    if record.get("expires") and record["expires"] < time.time():
+        return None
+    if "user" not in record:
+        return name, None, None
+    # Checked at every request: a removed, demoted or renamed account loses access at once.
+    account = accounts.find(user_id=record["user"])
+    if (not account or account["email"] != record["email"] or account["role"] not in accounts.ROLES
+            or ("mark" in record and record["mark"] != accounts.mark(account["password"]))):
+        return None
+    return name, accounts.visible(account), account
+
+
+def login(state, email, password, device, days):
+    """Exchange YSocial credentials for a token. Returns None when they are wrong."""
+    account = accounts.find(email=email)
+    # Always verify something, so that timing does not reveal which addresses exist.
+    good = accounts.verify(password, account["password"] if account else DUMMY_HASH)
+    if not good or not account or account["role"] not in accounts.ROLES:
+        return None
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    expires = now + days * 86400
+    with changing(state) as tokens:
+        for key in [k for k, v in tokens.items() if v.get("expires", now + 1) < now]:
+            del tokens[key]
+        mine = sorted((v["created"], k) for k, v in tokens.items() if v.get("user") == account["id"] and "mark" in v)
+        for _, key in mine[: max(0, len(mine) - MAX_LOGINS + 1)]:
+            del tokens[key]
+        device = re.sub(r"[^A-Za-z0-9_.-]", "-", device)[:24] or "app"
+        tokens[f"login-{account['id']}-{device}-{secrets.token_hex(3)}"] = dict(
+            hash=digest(token), created=now, expires=expires, user=account["id"], email=account["email"],
+            mark=accounts.mark(account["password"]))
+    return dict(api=API, token=token, expires=expires, user=dict(name=account["username"], role=account["role"]))
 
 
 # ---- payloads: an explicit list of fields, so nothing else leaks ----
@@ -134,22 +197,29 @@ def thin(rows, limit=120):
     return rows[::step]
 
 
-def status(snap, name):
+def status(snap, name, allowed=None, account=None):
     r, st = snap["res"], snap["st"]
+    rows = [e for e in snap["rows"] if allowed is None or e["id"] in allowed]
+    found = [a for a in alerts(snap) if allowed is None or a["experiment"] is None or a["experiment"] in allowed]
+    scheduler = {k: st.get(k) for k in ("available", "on", "hour", "eta", "cap", "busy", "duration")}
+    if allowed is not None:
+        # Queue figures are computed over everybody's experiments.
+        scheduler |= dict(hour=None, eta=None, cap=None, busy=None, duration=None)
     web = r.get("web")
     if web:
         web = {k: web.get(k) for k in ("ok", "code", "ms", "checks", "failures")} | dict(trend=(web.get("trend") or [])[-60:])
     return dict(
         api=API, version=__version__, host=name, timestamp=snap["t"], age=max(0, time.time() - snap["t"]),
         interval=E.PERIOD,
-        counts=dict(Counter(e["cat"] for e in snap["rows"])),
-        scheduler={k: st.get(k) for k in ("available", "on", "hour", "eta", "cap", "busy", "duration")},
+        user=dict(name=account["username"], role=account["role"]) if account else None,
+        counts=dict(Counter(e["cat"] for e in rows)),
+        scheduler=scheduler,
         machine=dict(cpu=r["cpu"], ram=r["ram"], disk=r["local"], shm=r["shm"], archive=r["hdd"],
                      gpu=[g for g in r["gpu"] if len(g) >= 6], ray=r["ray"], ray_bytes=r.get("ray_bytes"),
-                     ollama=r["ollama"], full_in=r.get("full"), web=web,
+                     ollama=r["ollama"] if allowed is None else None, full_in=r.get("full"), web=web,
                      history=[dict(t=v[0], cpu=v[1], ram=v[2], free=v[3], gpu=v[4]) for v in thin(snap["hist"])]),
-        alerts=alerts(snap),
-        experiments=[experiment(e) for e in snap["rows"]],
+        alerts=found,
+        experiments=[experiment(e) for e in rows],
     )
 
 
@@ -159,12 +229,17 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 16
 
-    def __init__(self, host, port, state, context=None, name=""):
+    def __init__(self, host, port, state, context=None, name="", allow_login=False, token_days=90):
         address = ipaddress.ip_address(host)
         if address.is_unspecified:
             raise ValueError("Refusing to listen on all interfaces: give the address the phone will use")
         self.address_family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
         self.state, self.context, self.name = state, context, name
+        # Passwords travel only over TLS (loopback is for tests and local tunnels).
+        self.allow_login = allow_login and (context is not None or address.is_loopback)
+        self.token_days = token_days
+        self.hashing = threading.BoundedSemaphore(2)
+        self.account_failures = {}
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.failures = {}
         self.guard = threading.Lock()
@@ -187,6 +262,17 @@ class Server(ThreadingHTTPServer):
         finally:
             self.shutdown_request(request)
             self.slots.release()
+
+    def account_blocked(self, email, failed=False):
+        with self.guard:
+            now = time.monotonic()
+            if len(self.account_failures) > 1000:
+                self.account_failures.clear()
+            recent = [t for t in self.account_failures.get(email, []) if now - t < 900]
+            if failed:
+                recent.append(now)
+            self.account_failures[email] = recent[-MAX_ACCOUNT_FAILURES:]
+            return len(recent) >= MAX_ACCOUNT_FAILURES
 
     def blocked(self, ip, failed=False):
         with self.guard:
@@ -212,13 +298,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def do_GET(self):
+    def caller(self):
         ip = self.client_address[0]
         if self.server.blocked(ip):
-            return self.reply(429, dict(error="too many failed attempts"))
-        if not authorised(self.server.state, self.headers.get("Authorization")):
+            self.reply(429, dict(error="too many failed attempts"))
+            return None
+        try:
+            found = authorised(self.server.state, self.headers.get("Authorization"))
+        except Exception as exc:     # dashboard.db unreadable: deny
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            self.reply(503, dict(error="cannot check the account"))
+            return None
+        if not found:
             self.server.blocked(ip, failed=True)
-            return self.reply(401, dict(error="unauthorised"))
+            self.reply(401, dict(error="unauthorised"))
+        return found
+
+    def do_GET(self):
+        found = self.caller()
+        if not found:
+            return
+        _, allowed, account = found
         match = re.fullmatch(r"/api/v1/(status|experiments/(\d{1,18}))", self.path)
         if not match:
             return self.reply(404, dict(error="not found"))
@@ -228,11 +328,50 @@ class Handler(BaseHTTPRequestHandler):
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             return self.reply(503, dict(error="no sample available: is the collector running?"))
         if match[2] is None:
-            return self.reply(200, status(snap, self.server.name))
+            return self.reply(200, status(snap, self.server.name, allowed, account))
         for e in snap["rows"]:
-            if e["id"] == int(match[2]):
+            if e["id"] == int(match[2]) and (allowed is None or e["id"] in allowed):
                 return self.reply(200, dict(api=API, timestamp=snap["t"], experiment=experiment(e, full=True)))
         return self.reply(404, dict(error="not found"))
+
+    def do_POST(self):
+        if self.path == "/api/v1/logout":
+            found = self.caller()
+            if not found:
+                return
+            with changing(self.server.state) as tokens:
+                if "mark" in tokens.get(found[0], {}):     # tokens made on the server stay
+                    del tokens[found[0]]
+            return self.reply(200, dict(ok=True))
+        if self.path != "/api/v1/login":
+            return self.reply(404, dict(error="not found"))
+        ip = self.client_address[0]
+        if not self.server.allow_login:
+            return self.reply(403, dict(error="password login is disabled"))
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+            if not 0 < length <= MAX_BODY:
+                raise ValueError
+            body = json.loads(self.rfile.read(length))
+            email, password = body["email"].strip(), body["password"]
+            device = str(body.get("device", ""))
+            if not (email and password and isinstance(password, str)):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.reply(400, dict(error="bad request"))
+        if self.server.blocked(ip) or self.server.account_blocked(email.lower()):
+            return self.reply(429, dict(error="too many failed attempts"))
+        try:
+            with self.server.hashing:
+                result = login(self.server.state, email, password, device, self.server.token_days)
+        except Exception as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            return self.reply(503, dict(error="cannot check the account"))
+        if not result:
+            self.server.blocked(ip, failed=True)
+            self.server.account_blocked(email.lower(), failed=True)
+            return self.reply(401, dict(error="wrong e-mail or password"))
+        return self.reply(200, result)
 
 
 def tls_context(cert, key):
@@ -249,11 +388,15 @@ def tls_context(cert, key):
     return context, hashlib.sha256(der).hexdigest()
 
 
-def serve(state, profile, host, port, cert="", key=""):
+def serve(state, profile, host, port, cert="", key="", allow_login=False, token_days=90):
     context, fingerprint = tls_context(cert and str(E.absolute(cert)), key and str(E.absolute(key)))
-    if not load_tokens(state):
+    if not load_tokens(state) and not allow_login:
         print("No token yet: create one with 'ysocial-monitor token add NAME'", file=sys.stderr)
-    with Server(host, port, state, context, profile) as server:
+    with Server(host, port, state, context, profile, allow_login, token_days) as server:
+        if allow_login and not server.allow_login:
+            print("Password login stays off: it needs HTTPS (run 'ysocial-monitor cert').", file=sys.stderr)
+        elif server.allow_login:
+            print("Password login is on.", flush=True)
         shown = f"[{host}]" if ":" in host else host
         print(f"API v{API} on {'https' if context else 'http'}://{shown}:{server.server_port}", flush=True)
         if fingerprint:
@@ -261,3 +404,21 @@ def serve(state, profile, host, port, cert="", key=""):
         elif not ipaddress.ip_address(host).is_loopback:
             print("Plain HTTP: use it only inside a VPN you trust.", flush=True)
         server.serve_forever()
+
+
+def make_certificate(config_dir, host, days=825):
+    """Self-signed certificate next to the profiles, created with openssl."""
+    cert, key = config_dir / "api.pem", config_dir / "api.key"
+    if cert.exists() or key.exists():
+        raise ValueError(f"{cert} or {key} already exists: remove them to create a new certificate")
+    config_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    try:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(days),
+                        "-subj", "/CN=ysocial-monitor", "-keyout", str(key), "-out", str(cert)],
+                       check=True, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("openssl failed: is it installed?") from None
+    key.chmod(0o600)
+    _, fingerprint = tls_context(str(cert), str(key))
+    print(f'api_tls_cert = "{cert}"\napi_tls_key = "{key}"')
+    print(f"# Certificate SHA-256, to check in the app:\n# {fingerprint}")

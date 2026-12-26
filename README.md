@@ -97,6 +97,7 @@ ysocial-monitor
 | `check` | Validate the source query and the optional archive mount |
 | `profiles` | List the profiles |
 | `token add` / `list` / `revoke` | Manage the tokens of the [remote API](docs/api.md) |
+| `cert` | Create a self-signed certificate for the [remote API](docs/api.md) |
 | `serve` | Publish the saved sample on the [remote API](docs/api.md), read-only |
 
 In the dashboard, keys **1–8** switch views, **Enter** opens details, **/** searches, **?** shows help and **q** quits. See the [dashboard reference](docs/dashboard.md) for all keys, export fields and how progress and ETA are estimated.
@@ -163,6 +164,7 @@ Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honored. All options, with t
 | `restart_alert` | Alert after this many restarts of one run within an hour |
 | `web_url`, `web_timeout` | Optional check that a YSocial page answers, e.g. `"http://127.0.0.1:8080/"`; off by default |
 | `api_host`, `api_port`, `api_tls_cert`, `api_tls_key` | Address and optional TLS of the [remote API](docs/api.md) |
+| `api_login`, `api_token_days` | [Sign-in with YSocial accounts](docs/api.md#password-login), HTTPS only; off by default |
 | `gpu`, `ray`, `processes`, `scheduler_logs`, `ollama_url` | Optional probes |
 | `archive_root`, `archive_mount`, `archive_uuid`, `retired_root` | Optional, read-only archive monitoring |
 

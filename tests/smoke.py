@@ -310,8 +310,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for private in ('secret','4242','999','private-process','private log'):
         assert private not in body and private not in detail,private
     assert get('/api/v1/experiments/8')[0]==404 and get('/api/v1/../etc/passwd')[0]==404
-    for method in ('POST','PUT','DELETE'):
+    for method in ('PUT','DELETE'):
         assert get('/api/v1/status',method=method)[0]==501
+    assert get('/api/v1/status',method='POST')[0]==404
     api.manage_tokens(state,'revoke','phone')
     assert get('/api/v1/status')[0]==401
     for _ in range(api.MAX_FAILURES):
@@ -352,3 +353,95 @@ with tempfile.TemporaryDirectory() as tmp:
         server.shutdown()
         server.server_close()
         print('OK API over TLS')
+
+import hashlib
+from ysocial_monitor import accounts
+
+def werkzeug_like(password,method='scrypt'):
+    if method=='scrypt':
+        return 'scrypt:32768:8:1$salt$'+hashlib.scrypt(password.encode(),salt=b'salt',n=32768,r=8,p=1,maxmem=132*32768*8).hex()
+    return 'pbkdf2:sha256:1000$salt$'+hashlib.pbkdf2_hmac('sha256',password.encode(),b'salt',1000).hex()
+
+with tempfile.TemporaryDirectory() as tmp:
+    state=Path(tmp)/'state'
+    state.mkdir(mode=0o700)
+    file=Path(tmp)/'dashboard.db'
+    E.configure(settings.DEFAULTS | dict(database=str(file),experiments=tmp+'/experiments'),state)
+    db=sqlite3.connect(file)
+    db.executescript("""
+    create table admin_users(id integer primary key,username,email,password,role);
+    create table user_experiment(id integer primary key,user_id,exp_id);
+    create table exps(idexp,owner,exp_group);
+    insert into exps values(1,'ada','A'),(2,'bob','shared'),(3,'bob','shared'),(4,'bob','B'),(5,'bob',''),(6,'bob','');
+    insert into user_experiment values(1,2,2),(2,2,6);
+    """)
+    for i,(name,role,method) in enumerate((('root','admin','pbkdf2'),('ada','researcher','scrypt'),('stu','user','scrypt')),1):
+        db.execute('insert into admin_users values(?,?,?,?,?)',(i,name,name+'@x.org',werkzeug_like('pw-'+name,method),role))
+    db.commit()
+    assert accounts.verify('pw-ada',werkzeug_like('pw-ada')) and not accounts.verify('no',werkzeug_like('pw-ada'))
+    assert not accounts.verify('x','plain') and not accounts.verify('x','md5$a$b')
+    assert accounts.visible(accounts.find(email='root@x.org')) is None
+    assert accounts.visible(accounts.find(email='ada@x.org'))=={1,2,3,6}
+    rows=[dict(id=i,name=f'e{i}',cat='Live',health='OK',storage='LOCAL') for i in range(1,7)]
+    snap=dict(t=time.time(),rows=rows,st=dict(available=True,on=True,hour=3,eta=5),hist=[],logs=[],
+        res=dict(cpu=1,ram=[1,2],local=[1,2,1],shm=None,hdd=None,gpu=[],ray=0,ollama=[['m',1]],web=None),
+        alerts=['#4  e4  ·  SLOW  ·  LOCAL','#1  e1  ·  SLOW  ·  LOCAL','Spazio locale sotto soglia'])
+    seen=api.status(snap,'h',{1,2},accounts.find(email='ada@x.org'))
+    assert [e['id'] for e in seen['experiments']]==[1,2] and seen['counts']=={'Live':2}
+    assert [a['experiment'] for a in seen['alerts']]==[1,None]
+    assert seen['scheduler']['eta'] is None and seen['scheduler']['on'] and seen['machine']['ollama'] is None
+    d=sqlite3.connect(state/'metrics.db')
+    d.executescript('create table origin(path text); create table cache(k integer primary key,payload text);')
+    d.execute('insert into origin values(?)',(str(file.resolve()),))
+    d.execute('insert into cache values(1,?)',(json.dumps(snap),))
+    d.commit()
+    d.close()
+
+    server=api.Server('127.0.0.1',0,state,allow_login=True)
+    Thread(target=server.serve_forever,daemon=True).start()
+    opener=build_opener(ProxyHandler({}))
+    def call(path,body=None,token=None):
+        headers={'Authorization':'Bearer '+token} if token else {}
+        data=None if body is None else json.dumps(body).encode()
+        request=Request(f'http://127.0.0.1:{server.server_port}{path}',data=data,headers=headers)
+        try:
+            with opener.open(request,timeout=10) as f:
+                return f.status,json.loads(f.read())
+        except HTTPError as exc:
+            return exc.code,json.loads(exc.read())
+    def enter(name,password=None):
+        return call('/api/v1/login',dict(email=name+'@x.org',password=password or 'pw-'+name,device='Pixel 9'))
+    assert enter('ada','wrong')[0]==401 and enter('nobody')[0]==401 and enter('stu')[0]==401
+    code,reply=enter('ada')
+    token=reply['token']
+    assert code==200 and reply['user']=={'name':'ada','role':'researcher'} and reply['expires']>time.time()+86400
+    assert token not in api.token_file(state).read_text() and 'pw-ada' not in api.token_file(state).read_text()
+    code,data=call('/api/v1/status',token=token)
+    assert [e['id'] for e in data['experiments']]==[1,2,3,6]
+    assert call('/api/v1/experiments/4',token=token)[0]==404 and call('/api/v1/experiments/1',token=token)[0]==200
+    admin=enter('root')[1]['token']
+    assert len(call('/api/v1/status',token=admin)[1]['experiments'])==6
+    db.execute("update admin_users set password=? where id=2",(werkzeug_like('new'),))
+    db.commit()
+    assert call('/api/v1/status',token=token)[0]==401
+    token=enter('ada','new')[1]['token']
+    assert call('/api/v1/logout',{},token)[0]==200 and call('/api/v1/status',token=token)[0]==401
+    api.manage_tokens(state,'add','scoped','ada@x.org')
+    api.manage_tokens(state,'add','full')
+    db.execute("delete from admin_users where id=1")
+    db.commit()
+    assert call('/api/v1/status',token=admin)[0]==401
+    server.server_close()
+    server.shutdown()
+    server=api.Server('127.0.0.1',0,state,allow_login=True)
+    Thread(target=server.serve_forever,daemon=True).start()
+    for _ in range(api.MAX_ACCOUNT_FAILURES):
+        enter('ada','wrong')
+    assert enter('ada','new')[0]==429
+    server.shutdown()
+    server.server_close()
+    off=api.Server('127.0.0.1',0,state)
+    assert not off.allow_login
+    off.server_close()
+    db.close()
+    print('OK password login: hashes, visibility as YSocial, revocation, throttle')

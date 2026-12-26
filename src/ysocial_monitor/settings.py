@@ -14,7 +14,7 @@ DEFAULTS = dict(
     scheduler_logs=False, ollama_url="", archive_root="", archive_mount="",
     archive_uuid="", retired_root="", archive_service="", archive_timer="",
     web_url="", web_timeout=10, restart_alert=3,
-    api_host="127.0.0.1", api_port=8765, api_tls_cert="", api_tls_key="",
+    api_host="127.0.0.1", api_port=8765, api_tls_cert="", api_tls_key="", api_login=False, api_token_days=90,
 )
 
 def root(var, fallback):
@@ -76,6 +76,8 @@ def validate(values):
         raise ValueError("api_host must be one IP address of this machine, not all interfaces") from None
     if not 1 <= cfg["api_port"] <= 65535:
         raise ValueError("Use api_port 1..65535")
+    if not 1 <= cfg["api_token_days"] <= 365:
+        raise ValueError("Use api_token_days 1..365")
     if bool(cfg["api_tls_cert"]) != bool(cfg["api_tls_key"]):
         raise ValueError("api_tls_cert and api_tls_key go together")
     for key in ("api_tls_cert","api_tls_key"):

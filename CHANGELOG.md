@@ -10,6 +10,7 @@
 
 ### Added
 - `serve`: optional read-only HTTP API with per-device tokens and optional TLS, and `token add|list|revoke`.
+- Sign-in with YSocial e-mail and password over HTTPS (`api_login`), exchanged for an expiring token, with the same experiment visibility as YSocial; `token add --user`; `cert`.
 - `ysocial-update`: pulls the checkout and reinstalls the monitor, commands and aliases.
 - README table of the operations commands.
 - Restart counter per experiment, with an alert (`restart_alert`); the speed trend now spans restarts.

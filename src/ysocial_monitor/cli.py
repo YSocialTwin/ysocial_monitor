@@ -48,9 +48,10 @@ def run():
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--profile", default="default", metavar="NAME")
     parser.add_argument("command", nargs="?", default="run",
-                        choices=("init","check","run","collect","sample","attach","snapshot","profiles","serve","token"))
+                        choices=("init","check","run","collect","sample","attach","snapshot","profiles","serve","token","cert"))
     parser.add_argument("action", nargs="?", choices=("add","list","revoke"), help="for token")
     parser.add_argument("name", nargs="?", help="token name")
+    parser.add_argument("--user", metavar="EMAIL", help="token add: limit the token to this YSocial account")
     parser.add_argument("--host", help="IP address for serve")
     parser.add_argument("--port", type=int, help="port for serve")
     parser.add_argument("--database", help="absolute SQLite path for init")
@@ -67,6 +68,11 @@ def run():
         parser.error("use token add NAME, token list or token revoke NAME")
     if cmd != "serve" and (args.host or args.port is not None):
         parser.error("--host and --port are only valid for serve")
+    if args.user and (cmd, args.action) != ("token", "add"):
+        parser.error("--user is only valid for token add")
+    if cmd == "cert":
+        from . import api
+        return api.make_certificate(settings.paths(args.profile)[0].parent, args.host)
     if cmd == "profiles":
         for file in sorted(settings.paths("default")[0].parent.glob("*.toml")):
             print(E.clean(file.stem))
@@ -86,14 +92,15 @@ def run():
         raise ValueError("Profile state must be a private directory owned by the current user (0700)")
     if cmd == "token":
         from . import api
-        return api.manage_tokens(state, args.action, args.name)
+        return api.manage_tokens(state, args.action, args.name, args.user)
     if cmd == "serve":
         from . import api
         settings.validate({"api_host": args.host or cfg["api_host"],
                            "api_port": cfg["api_port"] if args.port is None else args.port})
         return api.serve(state, args.profile, args.host or cfg["api_host"],
                          cfg["api_port"] if args.port is None else args.port,
-                         cfg["api_tls_cert"], cfg["api_tls_key"])
+                         cfg["api_tls_cert"], cfg["api_tls_key"],
+                         cfg["api_login"], cfg["api_token_days"])
     if cmd in ("collect","sample"):
         E.query()
         return E.collect(cmd == "sample")
