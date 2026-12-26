@@ -1,0 +1,18 @@
+# Copy to /etc/systemd/system/ysocial-monitor-api@.service, set User=, then:
+#   systemctl daemon-reload && systemctl enable --now ysocial-monitor-api@PROFILE
+[Unit]
+Description=YSocial monitor read-only API (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ysocial
+ExecStart=/home/ysocial/.local/share/ysocial-monitor/venv/bin/ysocial-monitor --profile %i serve
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

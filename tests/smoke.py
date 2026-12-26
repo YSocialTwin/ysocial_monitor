@@ -257,3 +257,98 @@ with tempfile.TemporaryDirectory() as tmp:
         lost=step(lost,j,frac=0,source='round',signature='rounds')
     assert lost['frac']==0  # a lasting zero is believed
     print('OK momentary zero progress ignored')
+
+from threading import Thread
+from urllib.request import Request, urlopen, build_opener, ProxyHandler
+from urllib.error import HTTPError
+from ysocial_monitor import api
+
+with tempfile.TemporaryDirectory() as tmp:
+    state=Path(tmp)/'state'
+    state.mkdir(mode=0o700)
+    file=Path(tmp)/'dashboard.db'
+    E.configure(settings.DEFAULTS | dict(database=str(file),experiments=tmp+'/experiments'),state)
+    row=dict(id=7,name='Alpha',group='Test',schedule='#1 Base',cat='Live',health='SLOW',model='No LLM',frac=.5,source='round',
+        storage='LOCAL',bytes=10,restarts=4,restarts_hour=3,db_name='experiments/secret/database_server.db',server_pid=4242,
+        stats=dict(agents=5),trend=[0,.1],groups=[[0,1,'Base',0]],
+        clients=[dict(id=1,name='c',llm='No LLM',pid=999,pidstate='presente',terminal_state='running',days=10)])
+    snap=dict(t=time.time(),rows=[row],st=dict(on=True,hour=0,eta=None),hist=[[i,1,2,3,None] for i in range(500)],
+        res=dict(cpu=1,ram=[1,2],local=[1,2,1],shm=None,hdd=None,gpu=[],ray=0,ollama=None,web=None,procs=[[1,'private-process',0,0]]),
+        alerts=['#7  Alpha  ·  SLOW  ·  LOCAL','#7  Alpha  ·  ↻3/1h  ·  LOCAL','Spazio locale sotto soglia','Archiviatore: failed'],
+        logs=['private log line'])
+    d=sqlite3.connect(state/'metrics.db')
+    d.executescript('create table origin(path text); create table cache(k integer primary key,payload text);')
+    d.execute('insert into origin values(?)',(str(file.resolve()),))
+    d.execute('insert into cache values(1,?)',(json.dumps(snap),))
+    d.commit()
+    d.close()
+
+    api.manage_tokens(state,'add','phone')
+    token='x'*43
+    api.save_tokens(state,{'phone':dict(hash=api.digest(token),created=0)})
+    assert token not in api.token_file(state).read_text()
+    assert api.token_file(state).stat().st_mode & 0o077 == 0
+
+    server=api.Server('127.0.0.1',0,state,name='demo')
+    server.RequestHandlerClass.log_message=lambda *args:None
+    Thread(target=server.serve_forever,daemon=True).start()
+    opener=build_opener(ProxyHandler({}))
+    def get(path,key=token,method='GET'):
+        request=Request(f'http://127.0.0.1:{server.server_port}{path}',headers={'Authorization':'Bearer '+key},method=method)
+        try:
+            with opener.open(request,timeout=5) as f:
+                return f.status,f.read().decode()
+        except HTTPError as exc:
+            return exc.code,exc.read().decode(errors='replace')
+    code,body=get('/api/v1/status')
+    data=json.loads(body)
+    assert code==200 and data['api']==1 and data['host']=='demo' and data['counts']=={'Live':1}
+    assert [a['kind'] for a in data['alerts']]==['experiment','restarting','disk_low','archiver']
+    assert len(data['machine']['history'])<=120
+    code,detail=get('/api/v1/experiments/7')
+    assert code==200 and json.loads(detail)['experiment']['clients'][0]['process']=='presente'
+    for private in ('secret','4242','999','private-process','private log'):
+        assert private not in body and private not in detail,private
+    assert get('/api/v1/experiments/8')[0]==404 and get('/api/v1/../etc/passwd')[0]==404
+    for method in ('POST','PUT','DELETE'):
+        assert get('/api/v1/status',method=method)[0]==501
+    api.manage_tokens(state,'revoke','phone')
+    assert get('/api/v1/status')[0]==401
+    for _ in range(api.MAX_FAILURES):
+        get('/api/v1/status','wrong')
+    assert get('/api/v1/status','wrong')[0]==429
+    server.shutdown()
+    server.server_close()
+    for bad in (dict(api_host='0.0.0.0'),dict(api_host='::'),dict(api_host='example.org'),dict(api_port=0),dict(api_tls_cert='/a.pem')):
+        try:
+            settings.validate(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    try:
+        api.Server('0.0.0.0',0,state)
+        raise AssertionError('listened on all interfaces')
+    except ValueError:
+        pass
+    print('OK read-only API: tokens, fields, throttle, settings')
+
+    if subprocess.run(['openssl','version'],capture_output=True).returncode==0:
+        import ssl
+        cert,key=Path(tmp)/'c.pem',Path(tmp)/'k.pem'
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=t',
+            '-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
+        context,fingerprint=api.tls_context(str(cert),str(key))
+        assert len(fingerprint)==64
+        api.save_tokens(state,{'phone':dict(hash=api.digest(token),created=0)})
+        server=api.Server('127.0.0.1',0,state,context)
+        Thread(target=server.serve_forever,daemon=True).start()
+        client=ssl.create_default_context(cafile=str(cert))
+        client.check_hostname=False
+        import http.client
+        c=http.client.HTTPSConnection('127.0.0.1',server.server_port,context=client,timeout=5)
+        c.request('GET','/api/v1/status',headers={'Authorization':'Bearer '+token})
+        assert c.getresponse().status==200
+        c.close()
+        server.shutdown()
+        server.server_close()
+        print('OK API over TLS')

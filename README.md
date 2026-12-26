@@ -36,7 +36,7 @@ The repository also ships [operations commands](ops/README.md) for Linux and mac
 - Text, JSON and CSV snapshots for scripts; JSON and CSV leave out names, paths, models, PIDs and logs
 - Named profiles, one per database
 - English (default) or Italian interface
-- No server and no listening socket
+- No listening socket unless you start the optional read-only [remote API](docs/api.md), used by the [Android app](https://github.com/YSocialTwin/ysocial_monitor_app)
 - Operations commands for a dedicated YSocial checkout: start, status, stop, restart, and a verified experiment archive
 
 ## Requirements
@@ -96,6 +96,8 @@ ysocial-monitor
 | `snapshot --format json` / `csv` | Export selected fields |
 | `check` | Validate the source query and the optional archive mount |
 | `profiles` | List the profiles |
+| `token add` / `list` / `revoke` | Manage the tokens of the [remote API](docs/api.md) |
+| `serve` | Publish the saved sample on the [remote API](docs/api.md), read-only |
 
 In the dashboard, keys **1–8** switch views, **Enter** opens details, **/** searches, **?** shows help and **q** quits. See the [dashboard reference](docs/dashboard.md) for all keys, export fields and how progress and ETA are estimated.
 
@@ -160,6 +162,7 @@ Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honored. All options, with t
 | `storage_minutes` | How often experiment sizes are measured, on a separate thread |
 | `restart_alert` | Alert after this many restarts of one run within an hour |
 | `web_url`, `web_timeout` | Optional check that a YSocial page answers, e.g. `"http://127.0.0.1:8080/"`; off by default |
+| `api_host`, `api_port`, `api_tls_cert`, `api_tls_key` | Address and optional TLS of the [remote API](docs/api.md) |
 | `gpu`, `ray`, `processes`, `scheduler_logs`, `ollama_url` | Optional probes |
 | `archive_root`, `archive_mount`, `archive_uuid`, `retired_root` | Optional, read-only archive monitoring |
 
@@ -180,6 +183,7 @@ docs/                  dashboard reference and banner
 ## Documentation
 
 - [Dashboard reference](docs/dashboard.md): keys, exports, interpretation, background service
+- [Remote API](docs/api.md): setup, HTTPS and endpoints
 - [Operations](ops/README.md): installation, configuration and command reference
 - [Security and privacy](SECURITY.md): read it before sharing logs, screenshots or exports
 - [Changelog](CHANGELOG.md)

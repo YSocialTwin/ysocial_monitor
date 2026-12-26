@@ -48,7 +48,11 @@ def run():
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--profile", default="default", metavar="NAME")
     parser.add_argument("command", nargs="?", default="run",
-                        choices=("init","check","run","collect","sample","attach","snapshot","profiles"))
+                        choices=("init","check","run","collect","sample","attach","snapshot","profiles","serve","token"))
+    parser.add_argument("action", nargs="?", choices=("add","list","revoke"), help="for token")
+    parser.add_argument("name", nargs="?", help="token name")
+    parser.add_argument("--host", help="IP address for serve")
+    parser.add_argument("--port", type=int, help="port for serve")
     parser.add_argument("--database", help="absolute SQLite path for init")
     parser.add_argument("--format", choices=("text","csv","json"), default="text")
     parser.add_argument("--once", action="store_true", help="alias for snapshot")
@@ -57,6 +61,12 @@ def run():
     cmd = "snapshot" if args.once else args.command
     if args.database and cmd != "init":
         parser.error("--database is only valid for init")
+    if cmd != "token" and (args.action or args.name):
+        parser.error("unexpected arguments")
+    if cmd == "token" and not args.action:
+        parser.error("use token add NAME, token list or token revoke NAME")
+    if cmd != "serve" and (args.host or args.port is not None):
+        parser.error("--host and --port are only valid for serve")
     if cmd == "profiles":
         for file in sorted(settings.paths("default")[0].parent.glob("*.toml")):
             print(E.clean(file.stem))
@@ -74,6 +84,16 @@ def run():
     state.mkdir(parents=True, mode=0o700, exist_ok=True)
     if state.is_symlink() or state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
         raise ValueError("Profile state must be a private directory owned by the current user (0700)")
+    if cmd == "token":
+        from . import api
+        return api.manage_tokens(state, args.action, args.name)
+    if cmd == "serve":
+        from . import api
+        settings.validate({"api_host": args.host or cfg["api_host"],
+                           "api_port": cfg["api_port"] if args.port is None else args.port})
+        return api.serve(state, args.profile, args.host or cfg["api_host"],
+                         cfg["api_port"] if args.port is None else args.port,
+                         cfg["api_tls_cert"], cfg["api_tls_key"])
     if cmd in ("collect","sample"):
         E.query()
         return E.collect(cmd == "sample")

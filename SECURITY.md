@@ -1,6 +1,8 @@
 # Privacy and reporting
 
-Run with a dedicated unprivileged user and trusted profile files. The monitor does not need application passwords, API keys, SSH keys, certificates or privileged access. It does not expose a listening socket. Only the optional loopback probe issues HTTP requests.
+Run with a dedicated unprivileged user and trusted profile files. The monitor does not need application passwords, API keys, SSH keys, certificates or privileged access. It opens no listening socket unless you start `serve`. The optional Ollama and web probes are the only HTTP requests it issues.
+
+`serve` is a read-only API protected by per-device tokens, stored as SHA-256 hashes. Bind it to a VPN address, never expose it to the Internet, and enable TLS if others share that network. It returns experiment, client and model names; see [docs/api.md](docs/api.md).
 
 The private cache includes experiment names, relative database references, model names, PID observations and optionally scheduler messages and process names. Logs from upstream applications may contain secrets. Keep logs disabled unless needed. Turning a probe off does not sanitize old backups or discarded SQLite pages.
 

@@ -22,3 +22,8 @@ archive_uuid = ""
 retired_root = ""
 archive_service = ""
 archive_timer = ""
+# Read-only remote API (ysocial-monitor serve); one address of this machine, never 0.0.0.0
+api_host = "127.0.0.1"
+api_port = 8765
+api_tls_cert = ""
+api_tls_key = ""

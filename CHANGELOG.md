@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.3.0
 
 ### Fixed
 - A momentary 0% reading no longer resets speed and ETA, shows a false `STARTING` or spikes the trend.
@@ -9,6 +9,7 @@
 - Upgrades reuse the interpreter of the existing installation when it is no longer on `PATH`.
 
 ### Added
+- `serve`: optional read-only HTTP API with per-device tokens and optional TLS, and `token add|list|revoke`.
 - `ysocial-update`: pulls the checkout and reinstalls the monitor, commands and aliases.
 - README table of the operations commands.
 - Restart counter per experiment, with an alert (`restart_alert`); the speed trend now spans restarts.
