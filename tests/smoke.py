@@ -1,4 +1,5 @@
 """Synthetic fixture. Never query real services in tests."""
+import gzip
 import tempfile,sys,sqlite3,time
 from pathlib import Path
 from unittest.mock import patch
@@ -316,6 +317,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert code==200 and data['api']==1 and data['host']=='demo' and data['counts']=={'Live':1}
     assert [a['kind'] for a in data['alerts']]==['experiment','restarting','disk_low','archiver']
     assert len(data['machine']['history'])<=120
+    request=Request(f'http://127.0.0.1:{server.server_port}/api/v1/status',headers={'Authorization':'Bearer '+token,'Accept-Encoding':'gzip'})
+    with opener.open(request,timeout=5) as f:
+        packed=f.read()
+        assert f.headers['Content-Encoding']=='gzip' and len(packed)==int(f.headers['Content-Length'])<len(body)
+    assert json.loads(gzip.decompress(packed))['counts']==data['counts']
     code,detail=get('/api/v1/experiments/7')
     assert code==200 and json.loads(detail)['experiment']['clients'][0]['process']=='presente'
     for private in ('secret','4242','999','private-process','private log'):

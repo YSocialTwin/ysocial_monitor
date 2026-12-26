@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.4.1
+
+### Fixed
+- API: answers are gzip-compressed when the client accepts it and have 60 s to be sent, so that a phone on a slow link no longer gets `The write operation timed out`.
+
 ## 4.4.0
 
 ### Added

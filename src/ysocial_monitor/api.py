@@ -5,6 +5,7 @@ Tokens made on the server see everything from metrics.db alone. Tokens tied to a
 """
 import contextlib
 import fcntl
+import gzip
 import hashlib
 import hmac
 import ipaddress
@@ -24,6 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import __version__, accounts, engine as E
 
 API = 1
+# Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
+SEND_TIMEOUT = 60
 TOKEN_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}"
 MAX_CONNECTIONS = 32
 MAX_FAILURES = 10          # per address and minute
@@ -291,9 +294,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, code, body):
         data = json.dumps(body, allow_nan=False).encode()
+        # Android asks for gzip by itself; a status shrinks to a fraction of its size.
+        packed = len(data) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "")
+        if packed:
+            data = gzip.compress(data, 6)
+        self.connection.settimeout(SEND_TIMEOUT)
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if packed:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
