@@ -126,19 +126,21 @@ def full_sync(fd):
 
 
 def open_by_others(path):
-    """True if lsof sees anything open below path, other than our own watch descriptors."""
-    q = subprocess.run(["/usr/sbin/lsof", "-nP", "-w", "-Fpf", "+D", str(path)],
+    """Processes with something open below path, other than our own watch descriptors."""
+    q = subprocess.run(["/usr/sbin/lsof", "-nP", "-w", "-Fpcf", "+D", str(path)],
                        capture_output=True, text=True, timeout=60)
     if q.returncode not in (0, 1) or q.stderr:
         raise RuntimeError("lsof failed: " + q.stderr.strip()[:200])
-    pid = None
+    pid, name, holders = None, "?", {}
     for line in q.stdout.splitlines():
         if line.startswith("p"):
-            pid = int(line[1:])
+            pid, name = int(line[1:]), "?"
+        elif line.startswith("c"):
+            name = line[1:]
         elif line.startswith("f"):
             if not (pid == os.getpid() and line[1:].isdigit() and int(line[1:]) in _observed):
-                return True
-    return False
+                holders[pid] = f"{name} ({pid})"
+    return list(holders.values())
 
 
 def _signature(root):

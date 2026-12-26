@@ -92,8 +92,12 @@ def inspect(p,hashes=False):
     return result,size,int((time.time()-last)/60)
 def closed(p):
     if MAC:
-        check(not macos.open_by_others(p),'File aperti')
-        return
+        # Indexers and antivirus scanners hold new files for a moment: wait before giving up.
+        for attempt in range(6):
+            holders=macos.open_by_others(p)
+            if not holders: return
+            if attempt<5: time.sleep(2)
+        check(False,'File aperti da: '+', '.join(holders[:5]))
     q=subprocess.run(['lsof','-nP','-w','+D',str(p)],capture_output=True,timeout=60)
     check(q.returncode==1 and not q.stdout and not q.stderr,'File aperti o controllo lsof non riuscito')
 def exchange(a,b,flag=2):

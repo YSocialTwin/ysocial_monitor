@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- macOS: archiving waits up to ten seconds for files held open for a moment, and names the processes that keep them open.
 - The installer checks for conflicting commands before installing anything, instead of stopping halfway.
 - Upgrades reuse the interpreter of the existing installation when it is no longer on `PATH`.
 
