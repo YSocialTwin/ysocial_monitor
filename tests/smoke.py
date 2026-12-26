@@ -234,3 +234,26 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(.05)
         assert sizes.get(folder,None)==7 and not sizes.pending
     print('OK sizes measured off the sampling loop')
+
+with tempfile.TemporaryDirectory() as tmp:
+    E.configure(settings.DEFAULTS | dict(database=tmp+'/dashboard.db',experiments=tmp+'/experiments'),Path(tmp)/'state')
+    db=sqlite3.connect(':memory:')
+    E.history(db)
+    run=dict(id=1,db_name='x',cat='Live',frac=.5,source='giorni',signature='days',model='Senza LLM',fail=False,inconsistent=False,dead=False,target=8640)
+    def step(prev,j,**change):
+        e=dict(run,**change)
+        E.enrich(db,e,prev,1000+j*30)
+        return e
+    prev={}
+    for j in range(5):
+        prev=step(prev,j,frac=.5+j*.0001)
+    glitch=step(prev,5,frac=0,source='round',signature='rounds')
+    assert glitch['frac']==prev['frac'] and glitch['source']=='giorni' and glitch['start']==prev['start']
+    after=step(glitch,6,frac=.5006)
+    assert after['start']==prev['start'] and after['health']!='STARTING' and after['speed']>0
+    assert max(after['trend'])<.001 and after['held']==0
+    lost=after
+    for j in range(7,11):
+        lost=step(lost,j,frac=0,source='round',signature='rounds')
+    assert lost['frac']==0  # a lasting zero is believed
+    print('OK momentary zero progress ignored')

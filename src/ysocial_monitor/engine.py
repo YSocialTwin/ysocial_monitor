@@ -381,6 +381,12 @@ def enrich(d,e,prev,t):
         return
     if e['cat']!='Live':
         return
+    # A sample can read no progress while YSocial rewrites the client state: hold the last good value briefly.
+    held=prev.get('held',0)+1 if not f and prev.get('cat')=='Live' and prev.get('db_name')==e.get('db_name') and prev.get('frac') else 0
+    if 0<held<=3:
+        f,sig=prev['frac'],prev['signature']
+        e.update(frac=f,signature=sig,source=prev.get('source',e.get('source')))
+    e['held']=held
     continued=prev.get('cat')=='Live' and prev.get('signature')==sig and t-prev['sample']<=3*PERIOD and not (f is not None and prev['frac'] is not None and f<prev['frac'])
     # Keep the history across restarts; only a relaunch of a completed or different run clears it.
     if prev.get('cat')=='Finiti' or prev.get('db_name',e['db_name'])!=e['db_name']:
