@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.6.1
+
+- While a computation runs, the statistics requests that follow it get the last reading and the progress, without starting the plugin each time: on a busy machine those reads could outlast the app's timeout.
+
 ## 4.6.0
 
 ### Added

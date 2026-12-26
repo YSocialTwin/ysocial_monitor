@@ -350,6 +350,7 @@ class Server(ThreadingHTTPServer):
         self.guard = threading.Lock()
         self.jobs = Jobs()
         self.reading = threading.BoundedSemaphore(2)     # each read is a process of its own
+        self.last_read = {}      # (experiment, language): what was read last
         super().__init__((host, port), Handler)
 
     def process_request(self, request, client):
@@ -446,10 +447,17 @@ class Handler(BaseHTTPRequestHandler):
                       can_compute=bool(E.CFG["stats_compute"]) and installed(),
                       job=self.server.jobs.state(experiment), lang=language, sections=[],
                       status=dict(computed=None, stale=False, missing=[]))
+        # While a computation runs the app asks every few seconds only to follow it: reading again would
+        # start a Python each time, on a machine already busy, so the last reading is sent with the job.
+        key = (experiment, language)
+        if answer["job"] and answer["job"]["state"] in ("queued", "running") and key in self.server.last_read:
+            return self.reply(200, answer | self.server.last_read[key])
         if not self.server.reading.acquire(timeout=30):
             return self.reply(429, dict(error="busy"))
         try:
-            answer |= stats.read(experiment, language)
+            read = stats.read(experiment, language)
+            self.server.last_read[key] = read
+            answer |= read
         except stats.Unavailable as exc:
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             answer |= dict(available=False, reason=exc.code, can_compute=False)

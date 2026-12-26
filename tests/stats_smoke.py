@@ -319,6 +319,27 @@ def main():
             assert answer["job"]["state"] == "done" and answer["can_compute"] and not answer["status"]["stale"]
             assert not blocks(answer, "compute")
 
+            # While a computation runs, following it does not read through the plugin again.
+            from threading import Event
+            real_read, real_compute, reads, finish = stats.read, stats.compute, [], Event()
+            stats.read = lambda *args: reads.append(args) or real_read(*args)
+            stats.compute = lambda *args: finish.wait(30) and []
+            try:
+                call(server, "/api/v1/experiments/1/stats", token, {"force": True}, expect=202)
+                for _ in range(3):
+                    during = call(server, "/api/v1/experiments/1/stats", token)
+                    assert during["job"]["state"] in ("queued", "running") and during["sections"]
+                assert not reads
+                finish.set()
+                for _ in range(200):
+                    if call(server, "/api/v1/experiments/1/stats", token)["job"]["state"] == "done":
+                        break
+                    time.sleep(0.1)
+                assert reads      # read afresh once it is over
+            finally:
+                finish.set()
+                stats.read, stats.compute = real_read, real_compute
+
             # A plugin without the newer functions still gives everything else.
             (tmp / "plugin/simshelf/metrics/nullmodel.py").unlink()
             older = call(server, "/api/v1/experiments/1/stats", token)
