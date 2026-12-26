@@ -8,7 +8,7 @@ import sys
 import time
 from threading import Event, Thread
 
-from . import engine as E, settings
+from . import __version__, engine as E, settings
 
 
 def init(name, path):
@@ -45,7 +45,7 @@ def report(snapshot, fmt):
 
 def run():
     parser = argparse.ArgumentParser(description="YSocial Monitor · SQLite edition")
-    parser.add_argument("--version", action="version", version="4.2.0")
+    parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--profile", default="default", metavar="NAME")
     parser.add_argument("command", nargs="?", default="run",
                         choices=("init","check","run","collect","sample","attach","snapshot","profiles"))

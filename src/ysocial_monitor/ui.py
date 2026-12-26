@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys,os,time,json,asyncio,tempfile,statistics
+import os,time,json,asyncio,tempfile,statistics
 from collections import Counter,defaultdict
 from . import engine as E
 from .i18n import tr, label, alert, model, group_name, plan_name

@@ -32,9 +32,19 @@ RAY_TMP = path("ray_tmp")
 HOST = str(ipaddress.IPv4Address(cfg["host"]))
 PORT = cfg["port"]
 NAME = cfg["screen"]
-SCREEN = "/usr/bin/screen"
+SCREEN = str(path("screen_bin")) if cfg.get("screen_bin") else "/usr/bin/screen"
 MOUNT = path("archive_mount") if cfg.get("archive_mount") else None
 UUID = cfg.get("archive_uuid")
+ARCHIVE_DIR = cfg.get("archive_dir", "YSocial")
+RESERVE_GIB = cfg.get("archive_reserve_gib", 100)
+GRACE_MINUTES = cfg.get("archive_grace_minutes", 30)
+if (not isinstance(ARCHIVE_DIR, str) or not ARCHIVE_DIR or Path(ARCHIVE_DIR).is_absolute()
+        or '..' in Path(ARCHIVE_DIR).parts or not Path(ARCHIVE_DIR).parts):
+    sys.exit("archive_dir must be a directory name relative to archive_mount.")
+if type(RESERVE_GIB) != int or RESERVE_GIB < 0:
+    sys.exit("archive_reserve_gib must be a non-negative integer.")
+if type(GRACE_MINUTES) != int or GRACE_MINUTES < 5:
+    sys.exit("archive_grace_minutes must be an integer of at least 5.")
 if HOST == "0.0.0.0" or type(PORT) != int or not 1024 <= PORT <= 65535:
     sys.exit("Use a specific IPv4 address and an unprivileged port.")
 if not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", x) for x in (NAME,)):

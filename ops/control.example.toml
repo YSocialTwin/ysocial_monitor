@@ -7,6 +7,14 @@ host = "127.0.0.1"
 port = 8080
 screen = "ysocial_run"
 ray_tmp = "~/tmp"
+# GNU Screen executable. Blank uses /usr/bin/screen.
+screen_bin = ""
 # Optional archive on a dedicated ext4 mount. Leave both blank to disable.
 archive_mount = ""
 archive_uuid = ""
+# Folder on the archive mount that holds experiments/ and staging/.
+archive_dir = "YSocial"
+# Free space (GiB) kept on the destination disk beyond the transfer size.
+archive_reserve_gib = 100
+# Minutes the local original is retained before cleanup may delete it (>= 5).
+archive_grace_minutes = 30

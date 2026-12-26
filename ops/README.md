@@ -1,10 +1,14 @@
 # Linux controls for YSocial
 
-These optional tools run alongside a **local source checkout** with SQLite. The dashboard package is independent. Installing the wheel alone provides only the monitor. This directory also works without the monitor. Bash commands and documentation use English names. The original stop and storage diagnostics are mostly Italian.
+[← ysocial_monitor](../README.md)
+
+**These tools can stop jobs and move or delete data.** Read [SECURITY.md](../SECURITY.md) first.
+
+These optional tools run alongside a **local source checkout** with SQLite. The dashboard package is independent. Installing the wheel alone provides only the monitor. This directory also works without the monitor. Bash commands and documentation use English names. The stop and storage diagnostics are mostly in Italian; the profile's `language` option applies to the monitor only.
 
 ## 1. Prepare one dedicated application account
 
-Use Linux with /proc, GNU Screen at /usr/bin/screen, Bash, system Python 3.11+ with SQLite, and an existing Python runtime with YSocial dependencies. On recent Ubuntu run as an administrator:
+Use Linux with /proc, GNU Screen (at /usr/bin/screen unless `screen_bin` says otherwise), Bash, Python 3.11+ with SQLite (the system one by default), and an existing Python runtime with YSocial dependencies. On recent Ubuntu run as an administrator:
 
     sudo apt install python3 screen lsof util-linux
 
@@ -16,13 +20,26 @@ From the root of this repository:
     nano ~/.config/ysocial-ops/control.toml
     export PATH="$HOME/.local/bin:$PATH"
 
-Persist the PATH line in ~/.bashrc if needed. The installer preserves existing configuration, refuses conflicting commands and installs no services. For upgrades, stop existing jobs in a maintenance window, back up the profile and old commands, and rerun the installer. Remove stale aliases from shell startup files before opening a fresh shell. Check resolution with:
+The scripts run with `/usr/bin/python3`; if that is older than 3.11, choose another interpreter with `YSOCIAL_OPS_PYTHON=/absolute/path/to/python3 bash ops/install.sh`. Persist the PATH line in ~/.bashrc if needed. The installer preserves existing configuration, refuses conflicting commands and installs no services. For upgrades, stop existing jobs in a maintenance window, back up the profile and old commands, and rerun the installer. Remove stale aliases from shell startup files before opening a fresh shell. Check resolution with:
 
     type -a ysocial ysocial-stop ysocial-monitor
 
 For machines with older launchers, use `bash ops/install.sh --side-by-side` to install executables under ~/.local/lib/ysocial-ops/bin. Set `YSOCIAL_SIDE_BY_SIDE=1` before sourcing aliases. This shares the new control profile and Python modules with standard installation. The supplied timer targets the standard installation only.
 
-Set checkout to the absolute source directory. Use a simple unique screen name, a private ray_tmp directory and a free port above 1023. Keep the loopback host unless you intend to expose the app on a specific local IPv4 interface. Changing the host does not configure a firewall or restrict Ray. No secrets go in this file. Keep permissions at 0600. The optional monitor profile is documented in the [main README](../README.md).
+Set checkout to the absolute source directory. Use a simple unique screen name, a private ray_tmp directory and a free port above 1023. Keep the loopback host unless you intend to expose the app on a specific local IPv4 interface. Changing the host does not configure a firewall or restrict Ray. No secrets go in this file. Keep permissions at 0600. The optional monitor profile is documented in the [main README](../README.md#configuration).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `checkout` | `"~/YSocial"` | YSocial source directory |
+| `launcher` | `[".venv/bin/python"]` | Command up to and including Python |
+| `host`, `port` | `"127.0.0.1"`, `8080` | Address of the dashboard |
+| `screen` | `"ysocial_run"` | Screen session name |
+| `screen_bin` | `""` (`/usr/bin/screen`) | GNU Screen executable |
+| `ray_tmp` | `"~/tmp"` | Private Ray temporary directory |
+| `archive_mount`, `archive_uuid` | `""` | Archive filesystem; blank disables archiving |
+| `archive_dir` | `"YSocial"` | Folder on the mount holding `experiments/` and `staging/` |
+| `archive_reserve_gib` | `100` | Free space kept beyond the transfer size |
+| `archive_grace_minutes` | `30` | How long the local original is kept before cleanup (minimum 5) |
 
 ### Select the application runtime
 
@@ -101,7 +118,9 @@ Confirm the expected disk **before creating directories**. Have an administrator
 
     install -d -m 700 "$volume/YSocial" "$volume/YSocial/experiments" "$volume/YSocial/staging"
 
-Set archive_mount to the mount point and archive_uuid to the reported filesystem UUID. The original experiment directory and ~/.local/share/ysocial-retired must share a filesystem. Keep at least 100 GiB free beyond transfer requirements. Choose a completed disposable ID, here 42:
+Replace `YSocial` in these paths with your `archive_dir` if you changed it.
+
+Set archive_mount to the mount point and archive_uuid to the reported filesystem UUID. The original experiment directory and ~/.local/share/ysocial-retired must share a filesystem. The destination disk must keep `archive_reserve_gib` (100 GiB by default) free beyond the transfer size. Choose a completed disposable ID, here 42:
 
     ysocial-storage
     ysocial-archive-preview 42
@@ -110,7 +129,7 @@ Set archive_mount to the mount point and archive_uuid to the reported filesystem
     ysocial-cleanup 42 --apply
     ysocial-restore 42 --apply
 
-ysocial-preview is another preview alias. ysocial-online exposes the underlying preview, archive, verify, cleanup, restore and cycle subcommands. Omitting the ID from archive or cleanup targets all eligible entries. Restore requires an ID. Transfers and reclamation require --apply. Default inactivity is 30 minutes, minimum --min-age 5. Only completed local experiments with unambiguous completed clients and eligible groups qualify. Scheduled items are excluded during an active schedule. A transfer leaves a symlink and retains the original locally. Cleanup waits at least 30 minutes and checks both copies before deleting that original. Restore requires cleanup of the retained copy first. Restore keeps the archive copy, so rearchiving the same ID requires manual review of the existing destination.
+ysocial-preview is another preview alias. ysocial-online exposes the underlying preview, archive, verify, cleanup, restore and cycle subcommands. Omitting the ID from archive or cleanup targets all eligible entries. Restore requires an ID. Transfers and reclamation require --apply. Default inactivity is 30 minutes, minimum --min-age 5. Only completed local experiments with unambiguous completed clients and eligible groups qualify. Scheduled items are excluded during an active schedule. A transfer leaves a symlink and retains the original locally. Cleanup waits at least `archive_grace_minutes` (30 by default) and checks both copies before deleting that original. Restore requires cleanup of the retained copy first. Restore keeps the archive copy, so rearchiving the same ID requires manual review of the existing destination.
 
 Do not reopen or edit the selected experiment during transfer. File checks and change watches cannot guarantee safety against concurrent writers. Keep independent backups. On mismatch or a missing receipt inspect both copies, staging and the retired directory. Never delete them automatically.
 

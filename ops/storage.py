@@ -1,18 +1,19 @@
 #!/usr/bin/python3
 """Archivio YSocial. Nessuna scrittura sul dashboard."""
-import argparse, collections, ctypes, fcntl, hashlib, json, os, pwd, re, shutil, sqlite3, stat, subprocess, sys, tempfile, time
+import argparse, collections, ctypes, fcntl, hashlib, json, os, re, shutil, sqlite3, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 from contextlib import closing
 
 HOME=Path.home()
-WEB=HOME/'YSocial/y_web'
+WEB=None  # <checkout>/y_web, set from the profile
 MOUNT=None
 UUID=None
+ARCHIVE_DIR='YSocial'
 NAME=re.compile(r'[0-9a-f]{8}(?:_[0-9a-f]{4}){3}_[0-9a-f]{12}',re.I)
 def check(test,msg):
     if not test: raise RuntimeError(msg)
 def paths():
-    return WEB/'experiments', MOUNT/'YSocial/experiments', MOUNT/'YSocial/staging'
+    return WEB/'experiments', MOUNT/ARCHIVE_DIR/'experiments', MOUNT/ARCHIVE_DIR/'staging'
 def mount():
     r=subprocess.check_output(['findmnt','-n','-o','UUID,FSTYPE,OPTIONS','--mountpoint',str(MOUNT)],text=True).split()
     check(len(r)==3 and r[:2]==[UUID,'ext4'] and 'rw' in r[2].split(','),'Archive assente, errato o non scrivibile')
@@ -185,7 +186,7 @@ def move(i,name,minutes,restore=False):
         _,size,age=inspect(src)
         check(restore or age>=minutes,'Tempo di inattività insufficiente')
         dest=l if restore else s
-        check(shutil.disk_usage(dest).free>size+RESERVE,'Riserva 100 GiB insufficiente')
+        check(shutil.disk_usage(dest).free>size+RESERVE,f'Riserva {RESERVE//2**30} GiB insufficiente')
         with tempfile.TemporaryDirectory(prefix='.online-'+name+'-',dir=dest) as t:
             tmp=Path(t)/'copy'
             sig=snapshot(src,tmp)
@@ -195,7 +196,7 @@ def move(i,name,minutes,restore=False):
             if restore:
                 check(linked(a,b),'Link cambiato')
                 exchange(tmp,a);flush(l);tmp.unlink()
-                print(i,'ripristinato, copia HDD conservata in',b)
+                print(i,'ripristinato, copia di archivio conservata in',b)
                 return
             box.mkdir(mode=0o700);flush(box.parent)
             old=box/'original'
@@ -230,7 +231,7 @@ def reclaim(i,name):
     info=json.loads(r.read_text())
     check(info['id']==i and info['folder']==name and linked(a,b),'Associazione cambiata')
     if time.time()-info['at']<GRACE:
-        print(i,'originale in attesa, minimo 30 minuti');return
+        print(i,f'originale in attesa, minimo {GRACE//60} minuti');return
     quiet(old);quiet(b)
     with observe(old) as co, observe(b) as cb:
         check(fingerprint(old)==info['sha']==fingerprint(b),'Copie diverse, originale conservato')
@@ -239,10 +240,11 @@ def reclaim(i,name):
         co();cb()
     check(shutil.rmtree.avoids_symlink_attacks,'rmtree non sicuro')
     shutil.rmtree(old);r.unlink();box.rmdir();flush(box.parent)
-    print(i,'spazio NVMe liberato')
+    print(i,'spazio locale liberato')
 def main():
-    global HOME, WEB, MOUNT, UUID
-    from control import HOME, ROOT, MOUNT, UUID
+    global HOME, WEB, MOUNT, UUID, ARCHIVE_DIR, RESERVE, GRACE
+    from control import HOME, ROOT, MOUNT, UUID, ARCHIVE_DIR, RESERVE_GIB, GRACE_MINUTES
+    RESERVE,GRACE=RESERVE_GIB*2**30,GRACE_MINUTES*60
     WEB=ROOT/"y_web"
     parser=argparse.ArgumentParser()
     parser.add_argument('action',choices=['preview','archive','restore','verify','cleanup','cycle'],nargs='?',default='preview')
@@ -272,7 +274,7 @@ def main():
             a=l/name;b=h/name;box=vault()/name
             if a.is_symlink():
                 check(linked(a,b) and (b/'database_server.db').is_file(),'Link non valido')
-                print(i,'su HDD',name,'originale trattenuto' if box.exists() else '')
+                print(i,'in archivio',name,'originale trattenuto' if box.exists() else '')
                 if args.action=='verify':
                     inspect(b);dbcheck(b);print(i,'quick_check OK')
                 elif args.apply and args.action=='restore':move(i,name,args.min_age,True)

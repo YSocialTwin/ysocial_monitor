@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store
+
+# Never commit local data: databases, profiles, logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+/*.toml
+!/pyproject.toml
+control.toml

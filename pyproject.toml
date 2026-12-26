@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysocial-monitor"
-version = "4.2.0"
+dynamic = ["version"]
 description = "Local terminal dashboard and metrics collector for YSocial"
 readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["psutil>=6,<8", "textual>=3,<4"]
 
@@ -17,3 +19,6 @@ ysocial-monitor = "ysocial_monitor.cli:main"
 packages = ["ysocial_monitor"]
 package-dir = {"" = "src"}
 include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "ysocial_monitor.__version__"}

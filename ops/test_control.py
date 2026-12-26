@@ -16,6 +16,8 @@ class ControlTest(unittest.TestCase):
             with patch.dict(os.environ, HOME=d),patch.object(pwd,'getpwuid',return_value=SimpleNamespace(pw_dir=d,pw_name=pwd.getpwuid(os.getuid()).pw_name)):
                 import control,stop
             self.assertEqual(stop.PORT,19191)
+            self.assertEqual(control.SCREEN,'/usr/bin/screen')
+            self.assertEqual((control.ARCHIVE_DIR,control.RESERVE_GIB,control.GRACE_MINUTES),('YSocial',100,30))
             self.assertEqual(stop.ROOT,root/'YSocial')
             stop.DB.parent.mkdir(parents=True)
             conn=sqlite3.connect(stop.DB)

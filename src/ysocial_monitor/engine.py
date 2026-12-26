@@ -1,5 +1,5 @@
 """YSocial monitor. Read dashboard in one transaction. Never open simulation DBs."""
-import os, json, sqlite3, time, tomllib, subprocess, shutil, re, math, statistics, heapq, fcntl
+import os, json, sqlite3, time, subprocess, shutil, re, statistics, heapq, fcntl
 import urllib.request
 from pathlib import Path
 from contextlib import closing
