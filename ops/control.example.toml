@@ -1,0 +1,12 @@
+# Only for the optional Linux operations kit. Resolve ~ as the service user.
+checkout = "~/YSocial"
+# Interpreter or argv prefix. Relative executable paths start at checkout.
+launcher = [".venv/bin/python"]
+# See README for uv, conda, micromamba, Poetry and wrapper examples.
+host = "127.0.0.1"
+port = 8080
+screen = "ysocial_run"
+ray_tmp = "~/tmp"
+# Optional archive on a dedicated ext4 mount. Leave both blank to disable.
+archive_mount = ""
+archive_uuid = ""

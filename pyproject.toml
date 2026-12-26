@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ysocial-monitor"
+version = "4.2.0"
+description = "Local terminal dashboard and metrics collector for YSocial"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["psutil>=6,<8", "textual>=3,<4"]
+
+[project.scripts]
+ysocial-monitor = "ysocial_monitor.cli:main"
+
+[tool.setuptools]
+packages = ["ysocial_monitor"]
+package-dir = {"" = "src"}
+include-package-data = false

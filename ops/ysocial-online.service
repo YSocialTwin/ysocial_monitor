@@ -1,0 +1,10 @@
+[Unit]
+Description=Archive eligible YSocial experiments
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ysocial-online cycle --min-age 30 --apply
+NoNewPrivileges=yes
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+TimeoutStartSec=infinity

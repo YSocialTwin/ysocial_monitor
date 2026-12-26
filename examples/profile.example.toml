@@ -1,0 +1,24 @@
+# Copy to a user configuration directory. Empty paths use discovery or disable optional probes.
+language = "en"
+database = ""
+experiments = ""
+interval = 30
+retention_days = 14
+stall_minutes = 15
+slow_fraction = 0.4
+disk_warning_gib = 10
+storage_minutes = 10
+archive_minutes = 30
+theme = "textual-dark"
+gpu = true
+ray = true
+ray_dir = ""
+processes = false
+scheduler_logs = false
+ollama_url = ""
+archive_root = ""
+archive_mount = ""
+archive_uuid = ""
+retired_root = ""
+archive_service = ""
+archive_timer = ""

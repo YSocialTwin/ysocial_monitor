@@ -1,0 +1,14 @@
+[Unit]
+Description=YSocial metrics collector (%i)
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/ysocial-monitor --profile %i collect
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=true
+Nice=10
+
+[Install]
+WantedBy=default.target

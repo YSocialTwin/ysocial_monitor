@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+action=${0##*/}
+case "$action" in
+  ysocial|ysocial-start) action=start ;;
+  ysocial-archive-preview|ysocial-storage|ysocial-preview) action=preview ;;
+  ysocial-archive-log) exec journalctl --user -u ysocial-online.service -n 50 "$@" ;;
+  ysocial-*) action=${action#ysocial-} ;;
+  *) exit 2 ;;
+esac
+exec /usr/bin/python3 -I "$HOME/.local/lib/ysocial-ops/control.py" "$action" "$@"
