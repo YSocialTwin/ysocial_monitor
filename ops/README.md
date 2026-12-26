@@ -20,7 +20,7 @@ From the root of this repository:
     nano ~/.config/ysocial-ops/control.toml
     export PATH="$HOME/.local/bin:$PATH"
 
-On Linux the scripts run with `/usr/bin/python3`, or with the first Python 3.11+ found. macOS has no `/proc`, so there the installer creates a private environment with `psutil` in `~/.local/lib/ysocial-ops/venv`. `YSOCIAL_OPS_PYTHON=/absolute/path/to/python3` overrides the choice (on macOS it must have `psutil`). `ops/install.sh` alone does not touch shell files: add `~/.local/bin` to `PATH` yourself. The installer preserves existing configuration, refuses conflicting commands and installs no services. For upgrades, stop existing jobs in a maintenance window, back up the profile and old commands, and rerun the installer. Remove stale aliases from shell startup files before opening a fresh shell. Check resolution with:
+On Linux the scripts run with `/usr/bin/python3`, or with the first Python 3.11+ found. macOS has no `/proc`, so there the installer creates a private environment with `psutil` in `~/.local/lib/ysocial-ops/venv`. `YSOCIAL_OPS_PYTHON=/absolute/path/to/python3` overrides the choice (on macOS it must have `psutil`). `ops/install.sh` alone does not touch shell files: add `~/.local/bin` to `PATH` yourself. The installer preserves existing configuration, refuses conflicting commands and installs no services. For upgrades, stop existing jobs in a maintenance window, back up the profile and old commands, and run `ysocial-update` (or rerun the installer). Remove stale aliases from shell startup files before opening a fresh shell. Check resolution with:
 
     type -a ysocial ysocial-stop ysocial-monitor
 
@@ -164,7 +164,7 @@ The timer follows the lifetime of the user manager. Run journalctl --user -u yso
     systemctl --user disable --now ysocial-online.timer
     systemctl --user is-active ysocial-online.service
 
-Wait for any active transfer to finish. To uninstall, remove only the installed commands listed in aliases.bash, the copied units or agent, ~/.local/lib/ysocial-ops, the `ysocial-monitor` link with ~/.local/share/ysocial-monitor, and the `# >>> ysocial >>>` block in your shell files. Remove any shell startup lines. Keep profiles, backups, live symlink targets and retained copies until separately reviewed.
+Wait for any active transfer to finish. To uninstall, remove only the installed commands listed in aliases.bash, the copied units or agent, ~/.local/lib/ysocial-ops, the `ysocial-update` and `ysocial-monitor` entries of `~/.local/bin` with ~/.local/share/ysocial-monitor, and the `# >>> ysocial >>>` block in your shell files. Remove any shell startup lines. Keep profiles, backups, live symlink targets and retained copies until separately reviewed.
 
 ## Platform notes
 

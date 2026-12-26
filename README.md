@@ -65,6 +65,16 @@ This is the complete suite: nothing else needs to be installed for the commands.
 
 `pipx install .`, `uv pip install .` and `python -m pip install .` install **only** `ysocial-monitor`, without the operations commands.
 
+### Updating
+
+```bash
+ysocial-update            # pull the checkout and reinstall monitor, commands and aliases
+ysocial-update --check    # only list the new commits
+ysocial-update --no-pull  # reinstall from the checkout as it is
+```
+
+The installer writes `ysocial-update`: it remembers where the checkout is and the options you used, so keep the checkout. It only fast-forwards, and stops if your branch has diverged. Profiles, history and backups are preserved. Restart a running dashboard or collector to load the new code; update the operations commands when no jobs are running. Installations made before this command existed need one `git pull && bash install.sh`.
+
 ## Usage
 
 ### Monitor
@@ -98,6 +108,8 @@ ssh -t research-host 'ysocial-monitor --profile study attach'
 ### Operations commands
 
 Installed by `bash install.sh`. They manage a local YSocial source checkout through `~/.config/ysocial-ops/control.toml`: set it up first with the [operations guide](ops/README.md). **Some of them stop jobs and move or delete data**; read [SECURITY.md](SECURITY.md).
+
+To upgrade them, together with the monitor, use [`ysocial-update`](#updating).
 
 **Platform**
 

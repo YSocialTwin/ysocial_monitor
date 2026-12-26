@@ -215,4 +215,33 @@ monitor.write_text(monitor.read_text().replace('archive_root = ""', f"archive_ro
                    .replace('archive_uuid = ""', f'archive_uuid = "{uuid}"'))
 assert "2 experiments" in ysocial("ysocial-monitor", "check")
 assert "Done" in ysocial("ysocial-monitor", "snapshot")
+# 6. ysocial-update pulls the checkout it was installed from and reinstalls everything.
+import tempfile
+work = Path(tempfile.mkdtemp())
+upstream, checkout = work / "upstream", work / "check out"  # the space checks the quoting
+shutil.copytree(REPO, upstream, ignore=shutil.ignore_patterns(".git", "build", "*.egg-info", "__pycache__"))
+git = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+       "-c", "commit.gpgsign=false", "-C", upstream]
+run("git", "init", "-q", "-b", "main", upstream)
+run(*git, "add", "-A")
+run(*git, "commit", "-qm", "base")
+run("git", "clone", "-q", upstream, checkout)
+run("bash", checkout / "install.sh", env=env)
+assert "Already up to date" in ysocial("ysocial-update", "--check")
+# Same package version on purpose: the new code must be installed anyway.
+for relative, old, new in [("src/ysocial_monitor/cli.py", "SQLite edition", "SQLite edition updated"),
+                           ("ops/aliases.bash", "# Source from", "# updated. Source from")]:
+    text = (upstream / relative).read_text()
+    assert old in text, relative
+    (upstream / relative).write_text(text.replace(old, new))
+run(*git, "commit", "-qam", "new release")
+assert "new release" in ysocial("ysocial-update", "--check")
+assert "updated" not in ysocial("ysocial-monitor", "--help")
+ysocial("ysocial-update")
+assert "SQLite edition updated" in " ".join(ysocial("ysocial-monitor", "--help").split())
+assert "# updated." in (HOME / ".local/lib/ysocial-ops/aliases.bash").read_text()
+assert rc.read_text().count("# >>> ysocial >>>") == 1
+ysocial("ysocial-update", "--no-pull")
+ysocial("ysocial-update", "--bogus", ok=False)
+
 print(f"END-TO-END OK on {sys.platform}")

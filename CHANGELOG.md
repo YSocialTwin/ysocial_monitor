@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- `ysocial-update`: pulls the checkout and reinstalls the monitor, commands and aliases.
+- README table of the operations commands.
 - Restart counter per experiment, with an alert (`restart_alert`); the speed trend now spans restarts.
 - Optional check of the YSocial web interface (`web_url`, `web_timeout`).
 - Enter on an alert opens its experiment.
