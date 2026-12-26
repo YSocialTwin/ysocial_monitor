@@ -292,7 +292,7 @@ class Jobs:
             job = self.jobs.get(experiment)
             return dict(job) if job else None
 
-    def submit(self, experiment, force=False):
+    def submit(self, experiment, force=False, null_model=False):
         """The job of this experiment, new unless one is on its way; None when too many are waiting."""
         with self.guard:
             job = self.jobs.get(experiment)
@@ -301,7 +301,7 @@ class Jobs:
             if len(self.queue) >= MAX_JOBS:
                 return None
             job = self.jobs[experiment] = dict(state="queued", progress=0.0, failed=[], error=None)
-            self.queue.append((experiment, force))
+            self.queue.append((experiment, force, null_model))
             if not self.worker:
                 self.worker = threading.Thread(target=self.work, daemon=True)
                 self.worker.start()
@@ -317,10 +317,11 @@ class Jobs:
                 if not self.queue:
                     self.worker = None
                     return
-                experiment, force = self.queue.pop(0)
+                experiment, force, null_model = self.queue.pop(0)
             self.update(experiment, state="running")
             try:
-                failed = stats.compute(experiment, force, lambda v: self.update(experiment, progress=v))
+                failed = stats.compute(experiment, force, lambda v: self.update(experiment, progress=v),
+                                       null_model)
                 self.update(experiment, state="done", progress=1.0, failed=failed)
             except Exception as exc:
                 print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
@@ -495,14 +496,14 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 <= length <= MAX_BODY:
                 raise ValueError
             body = json.loads(self.rfile.read(length) or b"{}")
-            force = body.get("force") is True
+            force, null_model = body.get("force") is True, body.get("null_model") is True
         except (ValueError, AttributeError):
             return self.reply(400, dict(error="bad request"))
         if not self.visible(experiment, found[1]):
             return
         if not installed():
             return self.reply(404, dict(error="statistics are not available on this server"))
-        job = self.server.jobs.submit(experiment, force)
+        job = self.server.jobs.submit(experiment, force, null_model)
         if job is None:
             return self.reply(429, dict(error="too many computations waiting"))
         print(f"ysocial-monitor api: statistics of experiment {experiment} asked by {E.clean(found[0])}", flush=True)

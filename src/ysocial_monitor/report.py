@@ -171,8 +171,95 @@ IT.update({
     SHAPES["truncated_power_law"]: "Coda a potenza fino a un taglio: ci sono hub, ma di dimensione limitata.",
 })
 
+# Kinds of content and of action counted by the plugin, one word per platform feature.
+for _key, _en, _it in (
+        ("threads", "Threads", "Thread"), ("votes", "Votes", "Voti"), ("photos", "Photos", "Foto"),
+        ("stories", "Stories", "Storie"), ("direct_messages", "Direct messages", "Messaggi diretti"),
+        ("chats", "Chats", "Chat"), ("memberships", "Memberships", "Iscrizioni ai gruppi"),
+        ("messages", "Messages", "Messaggi"), ("swipes", "Swipes", "Swipe"), ("likes", "Likes", "Like"),
+        ("matches", "Matches", "Match"), ("date_proposals", "Date proposals", "Proposte di appuntamento"),
+        ("contents", "Contents", "Contenuti"), ("subscriptions", "Subscriptions", "Abbonamenti"),
+        ("ledger_volume", "Ledger volume", "Volume delle transazioni"),
+        ("applications", "Applications", "Candidature"), ("interviews", "Interviews", "Colloqui"),
+        ("offers", "Offers", "Offerte"), ("hires", "Hires", "Assunzioni")):
+    EN[_key] = _en
+    IT.setdefault(_key, _it)
+
+# The characteristics of the population, grouped as on the plugin's page.
+TRAITS = (
+    ("who", "Who they are", ("age", "gender", "nationality", "language", "education_level", "profession",
+                             "leaning")),
+    ("behave", "How they behave", ("toxicity", "activity_profile", "daily_activity_level", "interests",
+                                   "archetype", "role", "oe", "co", "ex", "ag", "ne")),
+    ("models", "Models and recommenders", ("model", "recsys")),
+)
+TRAIT_NAMES = {
+    "age": ("Age", "Età"), "gender": ("Gender", "Genere"), "nationality": ("Nationality", "Nazionalità"),
+    "language": ("Language", "Lingua"), "education_level": ("Education", "Istruzione"),
+    "profession": ("Profession", "Professione"), "leaning": ("Leaning", "Orientamento"),
+    "toxicity": ("Toxicity profile", "Profilo di tossicità"),
+    "activity_profile": ("Activity profile", "Profilo di attività"),
+    "daily_activity_level": ("Daily activity level", "Livello di attività giornaliera"),
+    "interests": ("Interests", "Interessi"), "archetype": ("Archetype", "Archetipo"), "role": ("Role", "Ruolo"),
+    "oe": ("Openness", "Apertura mentale"), "co": ("Conscientiousness", "Coscienziosità"),
+    "ex": ("Extraversion", "Estroversione"), "ag": ("Agreeableness", "Amicalità"),
+    "ne": ("Neuroticism", "Nevroticismo"), "model": ("Model", "Modello"), "recsys": ("Recommender", "Recommender"),
+}
+# Lower ends of the bands of visibility, as the plugin labels them.
+BANDS = ["0", "1–2", "3–9", "10–29", "30–99", "100–299", "300–999", "1k–3k", "3k–10k", "≥ 10k"]
+
+IT.update({
+    "Population": "Popolazione", "Who they are": "Chi sono", "How they behave": "Come si comportano",
+    "Models and recommenders": "Modelli e recommender", "Other traits": "Altri tratti",
+    "Share of agents, in %.": "Quota di agenti, in %.",
+    "Each agent can have several interests: the shares add up to more than 100%.":
+        "Ogni agente può avere più interessi: le quote superano in totale il 100%.",
+    "The same for every agent: {values}.": "Uguale per tutti gli agenti: {values}.",
+    "Per agent per day": "Per agente al giorno", "How did the run go?": "Com'è andata l'esecuzione?",
+    "What was written and done on each day.": "Cosa è stato scritto e fatto in ogni giorno.",
+    "Activity over time": "Attività nel tempo", "Errors in the logs": "Errori nei log",
+    "LLM calls": "Chiamate LLM", "Input tokens": "Token in ingresso", "Output tokens": "Token in uscita",
+    "How the type of distribution changes": "Come cambia il tipo di distribuzione",
+    "Which distribution describes the degrees best, day after day.":
+        "Quale distribuzione descrive meglio i gradi, giorno dopo giorno.",
+    "Type of distribution over time": "Tipo di distribuzione nel tempo",
+    "{model} from day {x}, no change.": "{model} dal giorno {x}, senza cambiamenti.",
+    "Changed {n} times; at the last day {model}.": "È cambiata {n} volte; all'ultimo giorno è {model}.",
+    "Day {x}: {model}": "Giorno {x}: {model}",
+    "How often each content and each author was recommended, over the whole run.":
+        "Quante volte è stato raccomandato ogni contenuto e ogni autore, sull'intera esecuzione.",
+    "How often is each one recommended?": "Quante volte viene raccomandato ciascuno?",
+    "Recommendations per author": "Raccomandazioni per autore", "Authors": "Autori",
+    "Recommenders at work: {names}.": "Recommender al lavoro: {names}.",
+    "Posts recommended per day": "Post raccomandati al giorno",
+    "No log says which recommender served: it takes a run of a YSimulator that records it.":
+        "Nessun log dice quale recommender ha risposto: serve un'esecuzione di un YSimulator che lo registri.",
+    "Posts from followed authors were not counted: it takes a run of a YSimulator that records them.":
+        "I post di autori seguiti non sono stati contati: serve un'esecuzione di un YSimulator che li registri.",
+    "Mean correlation between consecutive windows {r}; {m}% of the top fifth stays there.":
+        "Correlazione media tra finestre consecutive {r}; il {m}% del quinto più alto vi rimane.",
+    "Could chance alone give the same result?": "Il caso da solo darebbe lo stesso risultato?",
+    "The null model shuffles who is shown what, keeping how many contents each user was shown and how many viewers each content had. p is the share of shuffles at least as far from their mean as the observed value.":
+        "Il modello nullo rimescola a chi viene mostrato cosa, mantenendo quanti contenuti ha visto ogni utente e quanti utenti hanno visto ogni contenuto. p è la quota di rimescolamenti lontani dalla loro media almeno quanto il valore osservato.",
+    "Observed C": "C osservato", "Mean of the null model": "Media del modello nullo",
+    "Standard deviation of the null model": "Deviazione standard del modello nullo",
+    "Share due to routing (%)": "Quota dovuta a chi vede chi (%)",
+    "Observed C {c}, expected by chance {m}: z = {z}, p = {p}.":
+        "C osservato {c}, atteso per caso {m}: z = {z}, p = {p}.",
+    "The difference is significant.": "La differenza è significativa.",
+    "The difference can be explained by chance.": "La differenza può essere spiegata dal caso.",
+    "Observed against chance": "Osservato e caso", "Permutations": "Rimescolamenti", "Observed": "Osservato",
+    "Null model, 2.5%": "Modello nullo, 2,5%", "Null model, 97.5%": "Modello nullo, 97,5%",
+    "Computed with {p} permutations.": "Calcolato con {p} rimescolamenti.",
+    "The simulation has changed since then.": "Nel frattempo la simulazione è cambiata.",
+    "Not computed yet. It is slow: with large simulations it takes minutes, and it runs only when asked.":
+        "Non ancora calcolato. È lento: con simulazioni grandi richiede minuti, e parte solo su richiesta.",
+    "The null model needs NumPy in the Python of YSocial.": "Il modello nullo richiede NumPy nel Python di YSocial.",
+})
+
 # The reasons the plugin gives as codes.
-CODES = {"exposure_none_written": "Nothing written yet.", "exposure_none_served": "Nothing recommended yet.",
+CODES = {"recsys_no_log": "No log says which recommender served: it takes a run of a YSimulator that records it.",
+         "exposure_none_written": "Nothing written yet.", "exposure_none_served": "Nothing recommended yet.",
          "exposure_failed": "The indices of visibility could not be computed."}
 
 KINDS = {"follow": "Follow", "mention": "Mentions", "match": "Matches"}
@@ -228,7 +315,7 @@ class Build:
         return dict(type="figures", items=items) if items else None
 
     def chart(self, title, series, kind="line", x_label="Day", y_label="", log_x=False, log_y=False,
-              comment=None, categories=None):
+              comment=None, x_categories=None, y_categories=None):
         limit = SCATTER_POINTS if kind == "scatter" else LINE_POINTS
         drawn = []
         for name, points, style in series:
@@ -242,7 +329,7 @@ class Build:
             return None
         return dict(type="chart", kind=kind, title=title, x_label=self.t(x_label) if x_label else "",
                     y_label=self.t(y_label) if y_label else "", log_x=log_x, log_y=log_y, series=drawn,
-                    comment=comment, categories=categories)
+                    comment=comment, x_categories=x_categories, y_categories=y_categories)
 
     def over_days(self, title, points, lines, y_label="", trend=False):
         """One chart of values against the day; ``lines`` are ``(key, name)``."""
@@ -261,12 +348,67 @@ class Build:
         if not totals:
             return None
         run, ratios = totals["run"], totals["ratios"]
+        metrics = run.get("metrics") or {}
+        agents, days, llm = run.get("agents"), run.get("days"), run.get("llm") or {}
         blocks = [self.heading("How big was the run?", "Totals of the whole run, as recorded in its database."),
-                  self.figures([("Agents", run.get("agents"), 0), ("Simulated days", run.get("days"), 0),
-                                ("Rounds", run.get("rounds"), 0)]),
-                  self.figures([(key, value, 0) for key, value in (run.get("metrics") or {}).items()]),
+                  self.figures([("Agents", agents, 0), ("Simulated days", days, 0), ("Rounds", run.get("rounds"), 0)]),
+                  self.figures([(key, value, 0) for key, value in metrics.items()]),
                   self.figures([(key, value, 3) for key, value in (ratios or {}).items()])]
+        if agents and days:
+            daily = self.figures([(key, None if value is None else value / agents / days, 2)
+                                  for key, value in metrics.items()])
+            if daily:
+                blocks += [self.heading("Per agent per day"), daily]
+        activity = self.activity(run.get("series") or {})
+        health = self.figures([("Errors in the logs", (run.get("errors") or {}).get("count"), 0),
+                               ("LLM calls", llm.get("calls"), 0), ("Input tokens", llm.get("input_tokens"), 0),
+                               ("Output tokens", llm.get("output_tokens"), 0)])
+        if activity or health:
+            blocks += [self.heading("How did the run go?", "What was written and done on each day."), activity, health]
         return self.section("overview", "Overview", [("all", "", blocks)])
+
+    def activity(self, series):
+        days = sorted({int(day) for found in series.values() for day in found})
+        lines = []
+        for key, found in series.items():
+            counts = {int(day): count for day, count in found.items()}
+            lines.append((self.t(key), [(day + 1, counts.get(day, 0)) for day in days], "line"))
+        return self.chart(self.t("Activity over time"), lines)
+
+    def trait(self, name):
+        pair = TRAIT_NAMES.get(name)
+        if not pair:
+            return name.replace("_", " ").capitalize()
+        return pair[1] if self.language == "it" else pair[0]
+
+    def population(self, data):
+        if not data or not data.get("distributions"):
+            return None
+        agents = (data.get("sizes") or [0])[0] or 0
+        bars, same = {}, []
+        for one in data["distributions"]:
+            name, labels = one["name"], [str(label) for label in one["labels"]]
+            counts = (one.get("counts") or [None])[0]
+            if not counts or not agents:
+                continue
+            # One value shared by every agent is said, not drawn.
+            if len(labels) == 1 and counts[0] == agents:
+                same.append(f"{self.trait(name)}: {labels[0]}")
+                continue
+            items = [dict(label=label, value=round(100 * count / agents, 1),
+                          text=f"{self.n(100 * count / agents, 1)}% · {self.n(count, 0)}")
+                     for label, count in zip(labels, counts)]
+            bars[name] = dict(type="bars", title=self.trait(name), items=items, comment=self.t(
+                "Each agent can have several interests: the shares add up to more than 100%.")
+                if name == "interests" else None)
+        head = [self.figures([("Agents", agents, 0)]), self.note("Share of agents, in %.")]
+        if same:
+            head.append(dict(type="note", text=self.t("The same for every agent: {values}.", values="; ".join(same))))
+        groups = [(key, title, [bars.pop(name) for name in names if name in bars]) for key, title, names in TRAITS]
+        groups.append(("other", "Other traits", list(bars.values())))
+        groups = [group for group in groups if group[2]] or [("who", "Who they are", [])]
+        groups[0] = (groups[0][0], groups[0][1], head + groups[0][2])
+        return self.section("population", "Population", groups)
 
     def model_name(self, key):
         name = MODELS.get(key, key)
@@ -340,7 +482,37 @@ class Build:
         if "in_degrees" in last and kind != "match":
             blocks += [self.degree("In-degree", last, "in_degrees", "in"),
                        self.degree("Out-degree", last, "out_degrees", "out")]
-        return blocks
+        return blocks + self.fit_history(kind, points)
+
+    def fit_history(self, kind, points):
+        directions = [("total", "Total degree")]
+        if kind != "match":
+            directions += [("in", "In-degree"), ("out", "Out-degree")]
+        blocks = []
+        for direction, title in directions:
+            found = [(p["x"], ((p.get("fits") or {}).get(direction) or {}).get("model")) for p in points]
+            found = [(x, self.model_name(model)) for x, model in found if model]
+            if not found:
+                continue
+            steps = [pair for i, pair in enumerate(found) if not i or pair[1] != found[i - 1][1]]
+            if len(steps) == 1:
+                text = self.t("{model} from day {x}, no change.", model=steps[0][1], x=steps[0][0])
+            elif len(steps) <= 6:
+                text = " → ".join(self.t("Day {x}: {model}", x=x, model=model) for x, model in steps)
+            else:
+                text = self.t("Changed {n} times; at the last day {model}.", n=len(steps) - 1, model=found[-1][1])
+            text = f"{self.t(title)}. {text}"
+            chart = None
+            if len(steps) > 1:
+                names = list(dict.fromkeys(model for _, model in found))
+                chart = self.chart(self.t("Type of distribution over time") + " · " + self.t(title),
+                                   [(self.t(title), [(x, names.index(model)) for x, model in found], "step")],
+                                   y_categories=names, comment=text)
+            blocks.append(chart or dict(type="note", text=text))
+        if not blocks:
+            return []
+        return [self.heading("How the type of distribution changes",
+                             "Which distribution describes the degrees best, day after day.")] + blocks
 
     def recommended(self, value):
         points = value.get("points") or []
@@ -363,29 +535,57 @@ class Build:
                            [("top10_percent", "Share of the 10% most visible authors (%)")], trend=True),
             self.note("Gini and the share of the top 10% are computed over authors recommended at least once."),
         ]
+        spread = [self.chart(self.t(title), [(self.t(what), value.get(key) or [], "points")], kind="scatter",
+                             x_label="Times recommended", y_label=what, log_x=True, log_y=True)
+                  for key, title, what in (("per_content", "Recommendations per content", "Contents"),
+                                           ("per_author", "Recommendations per author", "Authors"))]
+        if any(spread):
+            blocks += [self.heading("How often is each one recommended?",
+                                    "How often each content and each author was recommended, over the whole run."),
+                       *spread]
+        return blocks + self.recommenders(value, points)
+
+    def recommenders(self, value, points):
+        def label(key):
+            name = key.split(":", 1)[1]
+            if name.endswith("-Random"):
+                return f"{name[:-7]} · {self.t('random fallback')}"
+            return name.replace("-", " → ", 1)
+
         keys = sorted({k for p in points for k in p if k.startswith("recsys:")})
+        found = value.get("recsys") or {}
+        names = value.get("recommenders") or []
+        if not (keys or names or found.get("missing")):
+            return []
+        blocks = [self.heading("Which recommender is at work, and when does it take over?",
+                               "Share of each day’s recommendations. A fallback answers when the recommender has "
+                               "nothing of its own to propose yet.")]
+        if names:
+            blocks.append(dict(type="note", text=self.t("Recommenders at work: {names}.", names=", ".join(names))))
+        if found.get("missing"):
+            blocks.append(self.note(found["missing"]))
+        if not keys:
+            return blocks
+
+        def daily(key):
+            return [(p["x"], p.get(key, 0 if p.get("recsys_requests") else None)) for p in points]
+
         followed = sorted({k for p in points for k in p if k.startswith("recsys_followed:")})
-        if keys:
-            def label(key):
-                name = key.split(":", 1)[1]
-                if name.endswith("-Random"):
-                    return f"{name[:-7]} · {self.t('random fallback')}"
-                return name.replace("-", " → ", 1)
-            blocks += [
-                self.heading("Which recommender is at work, and when does it take over?",
-                             "Share of each day’s recommendations. A fallback answers when the recommender has "
-                             "nothing of its own to propose yet."),
-                self.chart(self.t("Recommenders over time (%)"),
-                           [(label(k), [(p["x"], p.get(k, 0 if p.get("recsys_requests") else None)) for p in points],
-                             "line") for k in keys]),
-                self.chart(self.t("Posts from followed authors (%)"),
-                           [(label(k), [(p["x"], p.get(k)) for p in points], "line") for k in followed]),
-            ]
-            share = (value.get("recsys") or {}).get("coverage")
-            if isinstance(share, (int, float)) and share < 99.5:
-                blocks.append(dict(type="note", text=self.t(
-                    "The recorded history covers {share}% of the recommendations in the database: older log files "
-                    "are deleted by rotation.", share=self.n(share, 0))))
+        share = found.get("coverage")  # 0..1
+        if isinstance(share, (int, float)) and share < 0.995:
+            blocks.append(dict(type="note", text=self.t(
+                "The recorded history covers {share}% of the recommendations in the database: older log files "
+                "are deleted by rotation.", share=self.n(100 * share, 1))))
+        blocks += [
+            self.chart(self.t("Recommenders over time (%)"), [(label(k), daily(k), "line") for k in keys]),
+            self.chart(self.t("Posts recommended per day"),
+                       [(label(k), daily("recsys_posts:" + k.split(":", 1)[1]), "line") for k in keys]),
+            self.chart(self.t("Posts from followed authors (%)"),
+                       [(label(k), [(p["x"], p.get(k)) for p in points], "line") for k in followed]),
+        ]
+        if not followed:
+            blocks.append(self.note("Posts from followed authors were not counted: it takes a run of a YSimulator "
+                                    "that records them."))
         return blocks
 
     def concentration(self, one):
@@ -497,6 +697,10 @@ class Build:
         if one.get("window_days", 1) > 1:
             blocks.append(dict(type="note", text=self.t("Values are computed window by window of {n} days.",
                                                         n=one["window_days"])))
+        bands = self.chart(self.t("Median C by band of visibility"),
+                           [("C", [(b["x"], b["c_median"]) for b in one.get("bands") or []], "line")],
+                           x_label="Own visibility", x_categories=BANDS)
+        blocks.append(bands)
         if cloud:
             blocks += [self.heading("How does each user compare with the accounts they follow?",
                                     "Each point is a group of users with similar values. Above the dashed line the "
@@ -509,9 +713,71 @@ class Build:
                                     "advantage."),
                        dict(type="matrix", title=self.t("Group before (row) and after (column), %"),
                             rows=[[round(v) for v in row] for row in matrix])]
+            links = one["persistence"].get("correlation") or []
+            if links:
+                blocks.append(dict(type="note", text=self.t(
+                    "Mean correlation between consecutive windows {r}; {m}% of the top fifth stays there.",
+                    r=self.n(sum(value for _, value in links) / len(links), 3), m=self.n(matrix[4][4], 0))))
         return blocks
 
-    def visibility(self, value):
+    def null_model(self, state, content, measured):
+        """The plugin's test against chance: shown when computed, offered when it can be."""
+        if not state or state.get("available") is None:
+            return []
+        head = [self.heading("Could chance alone give the same result?",
+                             "The null model shuffles who is shown what, keeping how many contents each user was "
+                             "shown and how many viewers each content had. p is the share of shuffles at least as "
+                             "far from their mean as the observed value.")]
+        value = state.get("value")
+        ask = dict(type="compute", subject="null_model", text=self.t(
+            "Not computed yet. It is slow: with large simulations it takes minutes, and it runs only when asked."))
+        if not value or "unavailable" in value:
+            if value:
+                return head + [self.note(value["unavailable"])]
+            if not state["available"]:
+                return head + [self.note("The null model needs NumPy in the Python of YSocial.")]
+            return head + [ask]
+        one = value.get(content) or {}
+        if one.get("missing"):
+            return head + [self.note(one["missing"])]
+        blocks = head
+        if state.get("stale"):
+            ask["text"] = self.t("The simulation has changed since then.")
+            blocks.append(ask)
+        sentence = self.t("Observed C {c}, expected by chance {m}: z = {z}, p = {p}.", c=self.n(one["c_mean"], 4),
+                          m=self.n(one["null_mean"], 4), z=self.n(one["z"], 2), p=self.n(one["p"], 4))
+        sentence += " " + self.t("The difference is significant." if one["p"] < 0.05
+                                 else "The difference can be explained by chance.")
+        histogram = one.get("histogram") or []
+        top = max((count for _, count in histogram), default=0)
+        seen = {b["x"]: b["c_median"] for b in measured.get("bands") or []}
+        bands = one.get("bands") or []
+        blocks += [
+            self.figures([("Observed C", one["c_mean"], 4), ("Mean of the null model", one["null_mean"], 4),
+                          ("Standard deviation of the null model", one["null_sd"], 4), ("z", one["z"], 2),
+                          ("p", one["p"], 4), ("Share due to routing (%)", one.get("routing"), 1)]),
+            dict(type="note", text=sentence),
+            self.chart(self.t("Observed against chance"),
+                       [(self.t("Permutations"), histogram, "line"),
+                        (self.t("Observed"), [(one["c_mean"], 0), (one["c_mean"], top)], "line")],
+                       x_label="Mean C", y_label="Permutations"),
+            self.chart(self.t("Median C by band of visibility") + " · " + self.t("Observed against chance"),
+                       [(self.t("Observed"), [(b["x"], seen.get(b["x"])) for b in bands], "line"),
+                        (self.t("Mean of the null model"), [(b["x"], b["mean"]) for b in bands], "dashed"),
+                        (self.t("Null model, 2.5%"), [(b["x"], b["low"]) for b in bands], "dashed"),
+                        (self.t("Null model, 97.5%"), [(b["x"], b["high"]) for b in bands], "dashed")],
+                       x_label="Own visibility", x_categories=BANDS),
+            self.chart(self.t("Mean C over time") + " · " + self.t("Observed against chance"),
+                       [(self.t("Observed"), [(p["x"], p.get("c_mean")) for p in measured.get("windows") or []],
+                         "line"),
+                        (self.t("Mean of the null model"), [(p["x"], p["null_mean"])
+                                                            for p in one.get("windows") or []], "dashed")]),
+            dict(type="note", text=self.t("Computed with {p} permutations.", p=self.n(value.get("permutations"), 0)))
+            if value.get("permutations") else None,
+        ]
+        return blocks
+
+    def visibility(self, value, null=None):
         if "unavailable" in value:
             return [("recommended", "What is recommended", [self.note(value["unavailable"])])]
         groups = [("recommended", "What is recommended", self.recommended(value))]
@@ -526,7 +792,8 @@ class Build:
             if one.get("missing"):
                 blocks = [self.note(one["missing"])]
             else:
-                blocks = self.concentration(one) + self.connected(one) + self.popularity(one) + self.paradox(one)
+                blocks = (self.concentration(one) + self.connected(one) + self.popularity(one) + self.paradox(one)
+                          + self.null_model(null, content, one))
             groups.append((content, title, blocks))
         return groups
 
@@ -554,9 +821,11 @@ def build(raw, language="en"):
             networks.append((kind, title, b.network(kind, value)))
         else:
             visibility = value
+    shown = b.visibility(visibility, raw.get("null_model")) if visibility else None
     sections = [b.overview(raw.get("totals")),
+                b.population(raw.get("population")),
                 b.section("network", "Network", networks),
-                b.section("visibility", "Visibility", b.visibility(visibility)) if visibility else None]
+                b.section("visibility", "Visibility", shown) if shown else None]
     return dict(lang=b.language, family=raw.get("family"),
                 status=dict(computed=min(computed) if computed else None, stale=stale, missing=missing),
                 sections=[s for s in sections if s])

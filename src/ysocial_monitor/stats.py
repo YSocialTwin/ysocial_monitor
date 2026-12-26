@@ -156,10 +156,10 @@ def read(experiment, language="en"):
     return report.build(raw, language)
 
 
-def compute(experiment, force=False, progress=lambda value: None):
+def compute(experiment, force=False, progress=lambda value: None, null_model=False):
     """Fill what is missing or outdated; returns the subjects that could not be read."""
     python, _ = runtime()
-    text = request(folder_of(experiment), force=force)
+    text = request(folder_of(experiment), force=force, null_model=null_model)
     result = None
     with tempfile.TemporaryFile("w+", errors="replace") as errors:  # a pipe nobody reads would fill
         process = subprocess.Popen(command(python, "compute"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -226,10 +226,18 @@ def show(data, out=print):
                         for series in block["series"]:
                             values = [v for v in series["y"] if v is not None]
                             if values:
-                                last.append(f"{series['name']} {report.number(values[-1], data['lang'])}")
+                                names = block.get("y_categories")
+                                value = names[values[-1]] if names else report.number(values[-1], data["lang"])
+                                last.append(f"{series['name']} {value}")
                     out(f"  [{block['title']}] " + "; ".join(last))
                     if block.get("comment"):
                         out(f"    {block['comment']}")
+                elif block["type"] == "bars":
+                    out(f"  [{block['title']}] " + "; ".join(f"{i['label']} {i['text']}" for i in block["items"]))
+                    if block.get("comment"):
+                        out(f"    {block['comment']}")
+                elif block["type"] == "compute":
+                    out(f"  {block['text']} (ysocial-stats compute ID --null-model)")
                 elif block["type"] == "matrix":
                     out(f"  {block['title']}")
                     for row in block["rows"]:
@@ -248,6 +256,7 @@ def main(argv=None):
     parser.add_argument("--lang", choices=("en", "it"))
     parser.add_argument("--json", action="store_true", help="show: the data the app receives")
     parser.add_argument("--force", action="store_true", help="compute: also what is up to date")
+    parser.add_argument("--null-model", action="store_true", help="compute: also the test against chance (slow)")
     args = parser.parse_args(argv)
     if args.command != "check" and args.experiment is None:
         parser.error("give the experiment number")
@@ -267,7 +276,7 @@ def main(argv=None):
         else:
             def progress(value):
                 print(f"\r{int(100 * value):3d}%", end="", file=sys.stderr, flush=True)
-            failed = compute(args.experiment, args.force, progress)
+            failed = compute(args.experiment, args.force, progress, args.null_model)
             print("\r100%", file=sys.stderr)
             if failed:
                 print("Could not be read: " + ", ".join(failed), file=sys.stderr)

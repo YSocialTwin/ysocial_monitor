@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.6.0
+
+### Added
+- Statistics carry everything SimulationShelf draws for one simulation: the population, activity over time, totals per agent per day, errors and LLM usage, how the type of degree distribution changes, recommendations per content and per author, posts recommended per day, the median C by band of visibility and the null model.
+- `ysocial-stats compute --null-model`, and `"null_model": true` in `POST .../stats`, compute the test against chance, which is slow and only runs when asked.
+- New block types `bars` and `compute`; charts may name the values of an axis (`x_categories`, `y_categories`) and have `step` series.
+
+### Fixed
+- Statistics: the note on how much of the recommendations the logs cover showed a wrong percentage, also when they cover them all.
+- Statistics: actions of forum, photo sharing, messaging, dating, creator and recruiting platforms are named in words.
+
 ## 4.5.1
 
 ### Fixed

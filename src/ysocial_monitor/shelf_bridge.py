@@ -65,6 +65,19 @@ def totals_kept(folder):
     return out
 
 
+def null_model(row):
+    """Stored test against chance, and whether this Python could compute it; None where it does not apply."""
+    try:
+        from simshelf.metrics import exposure, nullmodel, store
+    except ImportError:  # an older plugin
+        return None
+    if row["family"] not in exposure.FAMILIES:
+        return None
+    state = store.find([row], "nullmodel")[0]
+    return dict(available=nullmodel.available(), value=store.get(row, "nullmodel") if state else None,
+                computed=state["computed"] if state else None, stale=bool(state and state["stale"]))
+
+
 def read(row, found):
     from simshelf.core import compare
     from simshelf.metrics import store
@@ -81,6 +94,14 @@ def read(row, found):
                 result["totals"] = dict(run=kept[0], ratios=kept[1])
     except Exception as exc:  # a database being written, or one with an unexpected form
         print(f"totals: {type(exc).__name__}: {exc}", file=sys.stderr)
+    try:
+        result["population"] = compare.populations([folder])
+    except Exception as exc:  # no such function in an older plugin, or an unexpected population file
+        print(f"population: {type(exc).__name__}: {exc}", file=sys.stderr)
+    try:
+        result["null_model"] = null_model(row)
+    except Exception as exc:
+        print(f"null model: {type(exc).__name__}: {exc}", file=sys.stderr)
     for what, kind in subjects(row["family"]):
         state = store.find([row], what, kind)[0]
         value = store.get(row, what, kind) if state else None
@@ -90,7 +111,7 @@ def read(row, found):
     return result
 
 
-def compute(row, force):
+def compute(row, force, null=False):
     from simshelf.core import compare
     from simshelf.metrics import cache, store
     if hasattr(os, "nice"):
@@ -100,6 +121,11 @@ def compute(row, force):
         state = store.find([row], what, kind)[0]
         if force or not state or state["stale"]:
             todo.append((what, kind))
+    if null:  # only on request: it is slow
+        state = null_model(row)
+        if state and state["available"] and (force or state["value"] is None or state["stale"]):
+            from simshelf.metrics import nullmodel
+            todo.append(("nullmodel", str(nullmodel.PERMUTATIONS)))
     steps, failed = len(todo) + 1, []
     last = [-1]
 
@@ -140,7 +166,7 @@ def main():
         return emit(dict(error="no_folder"))
     if mode == "read":
         return emit(read(row, found))
-    compute(row, request.get("force", False))
+    compute(row, request.get("force", False), request.get("null_model", False))
 
 
 if __name__ == "__main__":

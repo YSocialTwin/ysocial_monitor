@@ -70,7 +70,7 @@ All require `Authorization: Bearer <token>`, except login.
 | `/api/v1/status` | Sample time and age, counts, scheduler, machine resources with one hour of history, alerts, experiment summaries (with `platform_type` and `simulator_type`), and the configured `web_url` |
 | `/api/v1/experiments/<id>` | One experiment, with statistics, trend and clients |
 | `GET /api/v1/experiments/<id>/stats?lang=en\|it` | [Statistics](#statistics) as sections, groups and blocks |
-| `POST /api/v1/experiments/<id>/stats` | `{"force": false}` → asks for their computation (202) |
+| `POST /api/v1/experiments/<id>/stats` | `{"force": false, "null_model": false}` → asks for their computation (202) |
 
 Errors are `{"error": "..."}` with status 400, 401 (token or password), 403 (login or computation off), 404, 429 (ten failed attempts in a minute from one address, or too many statistics requests) or 503 (no sample yet).
 
@@ -86,6 +86,7 @@ With the [SimulationShelf](https://github.com/YSocialTwin/SimulationShelf) plugi
 ysocial-stats --profile study check          # which plugin and which Python are used
 ysocial-stats --profile study compute 7      # compute what is missing or outdated for experiment 7
 ysocial-stats --profile study show 7 --lang it
+ysocial-stats --profile study compute 7 --null-model   # also the test against chance (slow, needs NumPy)
 ```
 
 Run these as the account that runs YSocial and the API, so that all of them see the same store. The plugin is looked for in `external/SimulationShelf` of the YSocial folder, and run with the Python of the running YSocial (it needs the plugin's libraries, which `ysocial-monitor` does not). Set `stats_plugin` and `stats_python` in the profile when they are elsewhere.
@@ -98,4 +99,6 @@ stats_compute = true
 
 With it, any account or token that can see an experiment can ask for its statistics; with [password login](#password-login) those are administrators and researchers. One computation runs at a time, at low priority, with at most five waiting. Pending requests are forgotten when the API restarts; what was computed is kept.
 
-The answer of `GET` has `available` (with `reason`: `no_plugin`, `no_python`, `no_experiment`, `no_folder`, `timeout` or `plugin_error` when false), `status` (`computed`, `stale`, `missing`), `job` (`state`, `progress`), `can_compute` and `sections`. Sections hold groups, groups hold blocks of type `heading`, `figures`, `chart`, `matrix` or `note`, with their texts already in the requested language.
+The answer of `GET` has `available` (with `reason`: `no_plugin`, `no_python`, `no_experiment`, `no_folder`, `timeout` or `plugin_error` when false), `status` (`computed`, `stale`, `missing`), `job` (`state`, `progress`), `can_compute` and `sections`. Sections hold groups, groups hold blocks of type `heading`, `figures`, `chart`, `bars`, `matrix`, `note` or `compute` (something that can be computed on request, named by `subject`), with their texts already in the requested language. A client leaves out the types it does not know.
+
+The sections follow SimulationShelf's pages for one simulation: overview, population, network and visibility. Not reproduced: comparisons between simulations, the choice of an earlier day for the degree distributions, hourly networks, and the configuration and files of the experiment.

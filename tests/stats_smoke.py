@@ -72,9 +72,18 @@ def get(row, what, kind=''):
 def put(row, value, what, kind=''):
     _file(row, what, kind).write_text(json.dumps({'signature': row['signature'], 'value': value}))
 """,
+    "metrics/exposure.py": "FAMILIES = ('microblogging',)\n",
+    "metrics/nullmodel.py": "PERMUTATIONS = 300\ndef available():\n    return True\n",
     "metrics/cache.py": """
 from . import store
 def compute(row, what, kind, granularity, progress):
+    if what == 'nullmodel':
+        one = {'c_mean': .5, 'null_mean': .2, 'null_sd': .1, 'z': 3.0, 'p': .01, 'routing': 60.0,
+               'histogram': [[.1, 4], [.2, 9]], 'bands': [{'x': 1, 'mean': .1, 'low': 0, 'high': .2}],
+               'windows': [{'x': 1, 'null_mean': .1}]}
+        store.put(row, {'permutations': int(kind), 'posts': one, 'comments': {'missing': 'exposure_none_written'}},
+                  what, '')
+        return True
     progress(1, 2)
     print('noise from a library')
     if what == 'network':
@@ -86,7 +95,12 @@ def compute(row, what, kind, granularity, progress):
             for d in range(1, 301)]}
     else:
         value = {'points': [{'x': 1, 'served': 5, 'contents': 3, 'authors': 2, 'gini': .2, 'top10_share': .5,
-                             'recsys:Random': 100.0, 'recsys_requests': 5}]}
+                             'recsys:Random': 100.0, 'recsys_posts:Random': 25, 'recsys_requests': 5}],
+                 'per_content': [[1, 2], [3, 1]], 'per_author': [[2, 2]], 'recommenders': ['Random'],
+                 'recsys': {'modes': ['Random'], 'coverage': 0.5},
+                 'exposure': {'posts': {'totals': {}, 'bands': [{'x': 2, 'c_median': -1.0}],
+                                        'windows': [{'x': 1, 'c_mean': .4}]},
+                              'comments': {'missing': 'exposure_none_written'}}}
     store.put(row, value, what, kind)
     return True
 """,
@@ -114,6 +128,41 @@ def call(server, path, token, body=None, expect=200):
     return payload
 
 
+def blocks(data, kind):
+    return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == kind]
+
+
+def check_report():
+    """Everything the plugin's pages draw for one simulation reaches the report."""
+    run = {"agents": 4, "days": 2, "rounds": 48, "metrics": {"posts": 8}, "errors": {"count": 1},
+           "series": {"posts": {"0": 5, "1": 3}}, "llm": {"calls": 7, "input_tokens": 1, "output_tokens": 2}}
+    point = {"users": 40, "active": 30, "edges": 1}
+    fits = ["geometric", "power_law", "power_law"]
+    network = {"points": [dict(point, x=d + 1, fits={"total": {"model": m, "ks": .2, "curve": []}})
+                          for d, m in enumerate(fits)]}
+    people = {"sizes": [4], "distributions": [
+        {"name": "gender", "labels": ["female", "male"], "counts": [[3, 1]]},
+        {"name": "nationality", "labels": ["Italian"], "counts": [[4]]},
+        {"name": "custom_trait", "labels": ["a", "b"], "counts": [[2, 2]]}]}
+    data = report.build(dict(family="microblogging", totals=dict(run=run, ratios={}), population=people,
+                             results=[dict(what="network", kind="follow", value=network, computed=1.0,
+                                           stale=False)]), "it")
+    assert [s["key"] for s in data["sections"]] == ["overview", "population", "network"]
+    assert [g["key"] for g in data["sections"][1]["groups"]] == ["who", "other"]
+    gender = blocks(data, "bars")[0]
+    assert gender["title"] == "Genere" and gender["items"][0] == dict(label="female", value=75.0, text="75% · 3")
+    assert any("Nazionalità: Italian" in n["text"] for n in blocks(data, "note"))
+    activity = next(c for c in charts(data) if c["title"] == "Attività nel tempo")
+    assert activity["series"][0]["x"] == [1, 2] and activity["series"][0]["y"] == [5, 3]
+    changes = next(c for c in charts(data) if c.get("y_categories"))
+    assert changes["y_categories"] == ["Geometrica", "Legge di potenza"] and changes["series"][0]["y"] == [0, 1, 1]
+    for language in ("en", "it"):
+        lines = []
+        stats.show(report.build(dict(family="x", totals=dict(run=run, ratios={}), population=people, results=[]),
+                                language), lines.append)
+        assert any("female 75% · 3" in line for line in lines)
+
+
 def charts(data):
     return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == "chart"]
 
@@ -122,6 +171,7 @@ def main():
     assert report.number(1234567, "it") == "1.234.567" and report.number(0.25, "en") == "0.25"
     assert report.number(None) == "–" and report.thin(range(1000), 120)[-1] == 999
     assert len(report.thin(range(1000), 120)) == 120
+    check_report()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp).resolve()
         os.environ["SIMSHELF_HOME"] = str(tmp / "shelf")
@@ -222,6 +272,17 @@ def main():
         assert stats.read(1)["status"]["stale"]
         assert stats.compute(1) == [] and not stats.read(1)["status"]["stale"]
 
+        titles = [c["title"] for c in charts(after)]
+        for wanted in ("Recommendations per content", "Recommendations per author", "Posts recommended per day",
+                       "Median C by band of visibility"):
+            assert wanted in titles, (wanted, titles)
+        assert any("covers 50% of" in n["text"] for n in blocks(after, "note"))
+        assert [b["subject"] for b in blocks(after, "compute")] == ["null_model"]
+        assert stats.compute(1, null_model=True) == []
+        tested = stats.read(1, "en")
+        assert not blocks(tested, "compute") and "Observed against chance" in [c["title"] for c in charts(tested)]
+        json.dumps(tested, allow_nan=False)
+
         lines = []
         stats.show(after, lines.append)
         assert any("== Network ==" in line for line in lines)
@@ -248,7 +309,7 @@ def main():
             configure(stats_plugin=str(tmp / "plugin"), stats_compute=True)
             call(server, "/api/v1/experiments/7/stats", token, {}, expect=404)
             (folder / "another-round").write_bytes(b"12")
-            job = call(server, "/api/v1/experiments/1/stats", token, {}, expect=202)["job"]
+            job = call(server, "/api/v1/experiments/1/stats", token, {"null_model": True}, expect=202)["job"]
             assert job["state"] in ("queued", "running")
             for _ in range(200):
                 answer = call(server, "/api/v1/experiments/1/stats", token)
@@ -256,6 +317,12 @@ def main():
                     break
                 time.sleep(0.1)
             assert answer["job"]["state"] == "done" and answer["can_compute"] and not answer["status"]["stale"]
+            assert not blocks(answer, "compute")
+
+            # A plugin without the newer functions still gives everything else.
+            (tmp / "plugin/simshelf/metrics/nullmodel.py").unlink()
+            older = call(server, "/api/v1/experiments/1/stats", token)
+            assert older["sections"] and not blocks(older, "compute")
         finally:
             server.shutdown()
 

@@ -35,7 +35,7 @@ The repository also ships [operations commands](ops/README.md) for Linux and mac
 - Machine resources, with optional GPU, Ray, process and Ollama probes
 - Text, JSON and CSV snapshots for scripts; JSON and CSV leave out names, paths, models, PIDs and logs
 - Named profiles, one per database
-- Statistics of each experiment (overview, network, visibility) through the SimulationShelf plugin: [`ysocial-stats`](#statistics)
+- Statistics of each experiment (overview, population, network, visibility) through the SimulationShelf plugin: [`ysocial-stats`](#statistics)
 - English (default) or Italian interface
 - No listening socket unless you start the optional read-only [remote API](docs/api.md), used by the [Android app](https://github.com/YSocialTwin/ysocial_monitor_app)
 - Operations commands for a dedicated YSocial checkout: start, status, stop, restart, and a verified experiment archive
@@ -119,7 +119,7 @@ ysocial-stats --profile study show 7       # what has been computed for experime
 ysocial-stats --profile study compute 7    # compute what is missing or outdated
 ```
 
-`show` accepts `--lang en|it` and `--json`; `compute` accepts `--force`. Results go to the plugin's own store, so YSocial shows them too. The [remote API](docs/api.md#statistics) publishes them to the Android app.
+`show` accepts `--lang en|it` and `--json`; `compute` accepts `--force` and `--null-model` (the slow test against chance). Results go to the plugin's own store, so YSocial shows them too. The [remote API](docs/api.md#statistics) publishes them to the Android app.
 
 ### Operations commands
 
