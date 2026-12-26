@@ -1,6 +1,6 @@
 """YSocial monitor. Read dashboard in one transaction. Never open simulation DBs."""
 import os, sys, json, plistlib, sqlite3, time, subprocess, shutil, re, statistics, heapq, fcntl
-import urllib.request
+import urllib.request, urllib.error, http.client, queue, threading
 from pathlib import Path
 from contextlib import closing
 import psutil
@@ -196,11 +196,52 @@ def query():
 
 
 
-def du(p):
+def du(p,timeout=5):
     if not p or p.is_symlink() or not p.is_dir():
         return None
-    result = run("du","-sk",str(p),timeout=5).split()
+    result = run("du","-sk",str(p),timeout=timeout).split()
     return int(result[0])*1024 if result and result[0].isdigit() else None
+
+
+class Sizes:
+    """Directory sizes. The daemon measures them on its own thread, so sampling never waits for du."""
+
+    def __init__(self):
+        self.background=False
+        self.values={}
+        self.done={}
+        self.pending=set()
+        self.jobs=queue.Queue()
+        self.thread=None
+
+    def get(self,p,previous,changed=False,scan=False):
+        if not self.background:
+            return du(p) if changed or scan or previous is None else previous
+        key=str(p)
+        age=time.monotonic()-self.done.get(key,-1e18)
+        if (changed or age>=60*CFG['storage_minutes']) and key not in self.pending:
+            self.pending.add(key)
+            self.jobs.put(p)
+            if not self.thread:
+                self.thread=threading.Thread(target=self.work,daemon=True)
+                self.thread.start()
+        return self.values.get(key,previous)
+
+    def work(self):
+        while True:
+            p=self.jobs.get()
+            key=str(p)
+            try:
+                value=du(p,timeout=120)
+                if value is not None:
+                    self.values[key]=value
+            except OSError:
+                pass
+            self.done[key]=time.monotonic()
+            self.pending.discard(key)
+
+
+SIZES = Sizes()
 
 
 
@@ -236,9 +277,8 @@ def storage(e,mounted,previous,scan):
         return 'ASSENTE',None
     old=previous.get(str(e['id']),{})
     size=old.get('bytes')
-    if scan or old.get('storage')!=state or e['cat']=='Live':
-        if not p.is_symlink():
-            size=du(p)
+    if not p.is_symlink():
+        size=SIZES.get(p,size,changed=old.get('storage') not in (None,state),scan=scan)
     return state,size
 
 
@@ -247,10 +287,28 @@ def disk(p):
     return [u.used,u.total,u.free]
 
 
+def probe_web():
+    """One GET against the configured YSocial page. No proxy, no redirects, no credentials."""
+    if not CFG['web_url']:
+        return None
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    start=time.monotonic()
+    try:
+        with opener.open(CFG['web_url'],timeout=CFG['web_timeout']) as f:
+            f.read(1)
+            code=f.status
+    except urllib.error.HTTPError as exc:
+        code=exc.code
+        exc.close()
+    except (OSError,ValueError,http.client.HTTPException):
+        return dict(ok=False,code=None,ms=None)
+    return dict(ok=code<500,code=code,ms=int((time.monotonic()-start)*1000))
+
+
 def resources(mounted):
     v=psutil.virtual_memory()
     r=dict(cpu=psutil.cpu_percent(),ram=[v.total-v.available,v.total],local=disk(EXP if EXP.is_dir() else DB.parent),shm=disk('/dev/shm') if Path('/dev/shm').is_dir() else None,
-           hdd=disk(ARCHIVE) if mounted else None,gpu=[],ollama=None,ray=0,procs=[])
+           hdd=disk(ARCHIVE) if mounted else None,gpu=[],ollama=None,ray=0,procs=[],web=probe_web())
     for line in run('nvidia-smi','--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw','--format=csv,noheader,nounits').splitlines() if CFG['gpu'] else []:
         r['gpu'].append([v.strip() for v in line.split(',')])
     try:
@@ -283,7 +341,32 @@ def history(d):
     create table if not exists finished(i integer,sig text,t real,duration real,primary key(i,sig));
     create table if not exists machine(t real primary key,cpu real,ram real,free real,gpu real);
     create table if not exists cache(k integer primary key,payload text);
+    create table if not exists runs(i integer primary key,db text,server integer,clients text);
+    create table if not exists restarts(i integer,t real);
+    create table if not exists web(t real primary key,ms integer,ok integer);
     """)
+
+
+def track_restarts(d,e,t):
+    """A restart is a known server or client coming back with another PID before the run completed."""
+    i=e['id']
+    old=d.execute('select db,server,clients from runs where i=?',(i,)).fetchone()
+    if old and old[0]!=e['db_name']:
+        d.execute('delete from restarts where i=?',(i,))
+        old=None
+    server=e.get('server_pid')
+    clients={str(c['id']):c['pid'] for c in e['clients'] if c.get('pid')}
+    if e['cat']=='Finiti':
+        d.execute('delete from runs where i=?',(i,))
+    elif not e.get('is_remote'):
+        known=json.loads(old[2]) if old else {}
+        changed=bool(old and server and old[1] and server!=old[1]) or any(k in known and known[k]!=v for k,v in clients.items())
+        # A server and its clients come back a few seconds apart: count them once.
+        if changed and not d.execute('select 1 from restarts where i=? and t>?',(i,t-max(120,2*PERIOD))).fetchone():
+            d.execute('insert into restarts values(?,?)',(i,t))
+        d.execute('insert or replace into runs values(?,?,?,?)',(i,e['db_name'],server or (old[1] if old else None),json.dumps(known|clients)))
+    total,recent,last=d.execute('select count(*),coalesce(sum(t>=?),0),max(t) from restarts where i=?',(t-3600,i)).fetchone()
+    e.update(restarts=total,restarts_hour=recent,last_restart=last)
 
 
 def enrich(d,e,prev,t):
@@ -299,7 +382,8 @@ def enrich(d,e,prev,t):
     if e['cat']!='Live':
         return
     continued=prev.get('cat')=='Live' and prev.get('signature')==sig and t-prev['sample']<=3*PERIOD and not (f is not None and prev['frac'] is not None and f<prev['frac'])
-    if not continued:
+    # Keep the history across restarts; only a relaunch of a completed or different run clears it.
+    if prev.get('cat')=='Finiti' or prev.get('db_name',e['db_name'])!=e['db_name']:
         d.execute('delete from ticks where i=?',(i,))
     start=prev['start'] if continued else t
     e.update(start=start,age=t-start,sample=t,observed=prev['observed'] if continued else prev.get('cat') in ('Piano','Fermi'))
@@ -313,8 +397,9 @@ def enrich(d,e,prev,t):
             if len(seq)<2 or seq[-1][0]-seq[0][0]<max(60,PERIOD*2):
                 return None
             return (seq[-1][1]-seq[0][1])/(seq[-1][0]-seq[0][0])
-        base=rate([p for p in points if p[0]<=t-600])
-        v=rate([p for p in points if p[0]>=t-max(600,PERIOD*3)])
+        current=[p for p in points if p[0]>=start]
+        base=rate([p for p in current if p[0]<=t-600])
+        v=rate([p for p in current if p[0]>=t-max(600,PERIOD*3)])
         e['trend']=[max(0,(b[1]-a[1])/(b[0]-a[0])) for a,b in zip(points,points[1:])]
         if v is not None:
             e['rate']=v*360000
@@ -393,8 +478,8 @@ def sample(d):
     mounted=mounted_ok()
     res=resources(mounted)
     res['timer']=run('systemctl','is-active',CFG['archive_timer']) or 'non attivo' if CFG['archive_timer'] else '—'
-    res['ray_bytes']=(du(absolute(CFG['ray_dir'])) if CFG['ray'] and CFG['ray_dir'] else None) if scan else old.get('res',{}).get('ray_bytes')
-    res['retired']=du(RETIRED) if scan else old.get('res',{}).get('retired')
+    res['ray_bytes']=SIZES.get(absolute(CFG['ray_dir']),old.get('res',{}).get('ray_bytes'),scan=scan) if CFG['ray'] and CFG['ray_dir'] else None
+    res['retired']=SIZES.get(RETIRED,old.get('res',{}).get('retired'),scan=scan) if RETIRED else None
     alerts=[]
     for e in rows:
         try:
@@ -403,10 +488,20 @@ def sample(d):
             e['storage'],e['bytes']='N/D',None
     with d:
         for e in rows:
+            track_restarts(d,e,t)
             enrich(d,e,prev.get(str(e['id']),{}),t)
             if e['health'] in ('FAILED','Falliti','STALLED','INCONSISTENT','PID ASSENTE','SLOW') or e['storage'] in ('BROKEN','BLOCKED','ASSENTE'):
                 alerts.append(f"#{e['id']}  {e['name']}  ·  {e['health']}  ·  {e['storage']}")
+            if e['cat']!='Finiti' and e['restarts_hour']>=CFG['restart_alert']:
+                alerts.append(f"#{e['id']}  {e['name']}  ·  ↻{e['restarts_hour']}/1h  ·  {e['storage']}")
         schedule(rows,st,d,t)
+        web=res.get('web')
+        if web:
+            d.execute('insert into web values(?,?,?)',(t,web['ms'],int(web['ok'])))
+            seen=d.execute('select ms,ok from web where t>=? order by t',(t-3600,)).fetchall()
+            web.update(checks=len(seen),failures=sum(not ok for _,ok in seen),trend=[ms for ms,ok in seen if ms is not None])
+            if not web['ok']:
+                alerts.append('Interfaccia web non risponde')
         if ARCHIVE and not mounted:
             alerts.append('Archivio assente o UUID inatteso')
         if CFG['archive_timer'] and res['timer']!='active':
@@ -427,7 +522,7 @@ def sample(d):
                     alerts.append('locale: esaurimento stimato entro 24h al ritmo attuale')
         if st['on'] and st.get('busy',0)<st['cap'] and any(e['cat']=='Piano' for e in rows):
             alerts.append('Scheduler: slot potenzialmente liberi con coda presente')
-        for table in ('ticks','finished','machine'):
+        for table in ('ticks','finished','machine','restarts','web'):
             d.execute('delete from '+table+' where t<?',(t-max(1,CFG['retention_days'])*86400,))
         snap=dict(t=t,scan=t if scan else old['scan'],rows=rows,st=st,res=res,alerts=alerts,hist=hist,logs=logs)
         d.execute('insert or replace into cache values(1,?)',(json.dumps(snap),))
@@ -445,6 +540,7 @@ def read():
 
 
 def collect(once=False,stop=None):
+    SIZES.background=not once
     DATA.mkdir(mode=0o700,parents=True,exist_ok=True)
     with (DATA/'lock').open('a') as lock,closing(sqlite3.connect(DATA/'metrics.db')) as d:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

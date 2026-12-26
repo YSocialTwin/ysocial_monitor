@@ -19,6 +19,7 @@ EN = {
     "locale: esaurimento stimato entro 24h al ritmo attuale":"Local disk may fill within 24 hours at current rate",
     "Scheduler: slot potenzialmente liberi con coda presente":"Scheduler may have free slots despite queued jobs",
     "Primo campionamento in corso":"Waiting for first sample",
+    "Interfaccia web non risponde":"Web interface not responding",
 }
 IT = {"Overview":"Panoramica","Live":"Attivi","Archive":"Archivio","Local":"Locale",
       "agents":"agenti","posts":"post","reactions":"reazioni","mentions":"menzioni",

@@ -33,8 +33,8 @@ def report(snapshot, fmt):
                   label(row["health"]), label(row["storage"]))
         return
     # Deliberately exclude free-form strings, file paths, process IDs and log messages.
-    keys = ("id", "cat", "frac", "eta", "speed", "health", "storage", "bytes")
-    rows = [{k: row[k] for k in keys} for row in snapshot["rows"]]
+    keys = ("id", "cat", "frac", "eta", "speed", "health", "storage", "bytes", "restarts")
+    rows = [{k: row.get(k) for k in keys} for row in snapshot["rows"]]
     if fmt == "json":
         print(json.dumps({"timestamp": snapshot["t"], "experiments": rows}, allow_nan=False))
     else:

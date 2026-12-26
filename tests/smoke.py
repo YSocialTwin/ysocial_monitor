@@ -147,3 +147,90 @@ with tempfile.TemporaryDirectory() as tmp:
     (b/'database_server.db').unlink()
     assert E.storage(e,True,{},True)[0]=='BROKEN'
     print('OK storage, link, originali e mount assente')
+with tempfile.TemporaryDirectory() as tmp:
+    E.configure(settings.DEFAULTS | dict(database=tmp+'/dashboard.db',experiments=tmp+'/experiments'),Path(tmp)/'state')
+    db=sqlite3.connect(':memory:')
+    E.history(db)
+    run=dict(id=1,db_name='experiments/x/database_server.db',cat='Live',server_pid=10,is_remote=0,clients=[dict(id=1,pid=20)],
+             frac=.2,signature='s',target=100,model='Senza LLM',fail=False,inconsistent=False,dead=False)
+    def step(prev,t,**change):
+        e=dict(run,**change)
+        E.track_restarts(db,e,t)
+        E.enrich(db,e,prev,t)
+        return e
+    prev={}
+    for j in range(5):
+        prev=step(prev,1000+j*30,frac=.2+j*.01)
+    assert prev['restarts']==0
+    stopped=step(prev,1150,cat='Falliti',server_pid=None,clients=[dict(id=1,pid=None)],frac=.24)
+    back=step(stopped,1180,server_pid=11,clients=[dict(id=1,pid=None)],frac=.24)
+    back=step(back,1210,server_pid=11,clients=[dict(id=1,pid=21)],frac=.24)
+    assert back['restarts']==1 and back['restarts_hour']==1,back['restarts']
+    assert len(back['trend'])>=4 and back['start']==1180 and back['speed'] is None
+    again=step(back,1600,server_pid=12,clients=[dict(id=1,pid=22)],frac=.25)
+    assert again['restarts']==2
+    done=step(again,1630,cat='Finiti',server_pid=None,frac=1)
+    fresh=step(done,1660,server_pid=30,clients=[dict(id=1,pid=40)],frac=0)
+    assert fresh['restarts']==2 and db.execute('select count(*) from ticks').fetchone()[0]==1
+    print('OK restarts counted once, history kept across them')
+
+    name='polarization_baseline_long_name_seed'
+    assert M.fit(name+'1',14)!=M.fit(name+'2',14) and len(M.fit(name+'1',14))==14 and M.fit('short',14)=='short'
+    row=dict(run,name=name+'1',health='SLOW',speed=1.0,rate=None,eta=60,trend=[],storage='LOCAL',groups=[],group='g',schedule='p',order=0,llm='x')
+    view=SimpleNamespace(tab=0,searchtext='',issues=False,selected_id=None,help_open=False,grouping=0,compact=True,sortby=0,fold=set(),seen_groups=set())
+    snap=dict(rows=[row],st=dict(cap=1),alerts=['#1  x  ·  SLOW  ·  LOCAL','Spazio locale sotto soglia'])
+    line=next(x for x in M.view(view,snap,80) if x[1]==1)
+    assert line[2]=='bold yellow' and 'seed1' in line[0] and len(line[0])<=76,line
+    assert name+'1' in next(x for x in M.view(view,snap,160) if x[1]==1)[0]
+    view.tab=6
+    assert [x[1] for x in M.view(view,snap,80)]==[1,None]
+    print('OK elastic names, SLOW colour, selectable alerts')
+
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path=='/hang':
+                time.sleep(2)
+            self.send_response({'/ok':200,'/login':302,'/broken':500}.get(self.path,200))
+            self.send_header('Location','http://192.0.2.1/')
+            self.send_header('Content-Length','0')
+            self.end_headers()
+        def log_message(self,*args):
+            pass
+    server=ThreadingHTTPServer(('127.0.0.1',0),Page)
+    server.handle_error=lambda *args:None
+    Thread(target=server.serve_forever,daemon=True).start()
+    base='http://127.0.0.1:%d'%server.server_port
+    assert E.probe_web() is None
+    E.CFG['web_timeout']=1
+    for path,ok,code in (('/ok',True,200),('/login',True,302),('/broken',False,500),('/hang',False,None)):
+        E.CFG['web_url']=base+path
+        got=E.probe_web()
+        assert (got['ok'],got['code'])==(ok,code),(path,got)
+    server.shutdown()
+    E.CFG.update(web_url='',web_timeout=10)
+    for bad in (dict(web_url='file:///etc/passwd'),dict(web_url='http://u:p@host/'),dict(web_url='http://host/?token=1'),dict(web_timeout=0),dict(restart_alert=0)):
+        try:
+            settings.validate(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    print('OK web probe: success, redirect, error, timeout, settings')
+
+    folder=Path(tmp)/'sized'
+    folder.mkdir()
+    (folder/'f').write_bytes(b'x'*100000)
+    def slow(p,timeout=5):
+        time.sleep(.5)
+        return 7
+    sizes=E.Sizes()
+    sizes.background=True
+    with patch.object(E,'du',slow):
+        start=time.monotonic()
+        assert sizes.get(folder,None) is None and sizes.get(folder,None) is None
+        assert time.monotonic()-start<.3
+        while sizes.pending:
+            time.sleep(.05)
+        assert sizes.get(folder,None)==7 and not sizes.pending
+    print('OK sizes measured off the sampling loop')

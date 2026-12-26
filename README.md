@@ -116,6 +116,9 @@ Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honored. All options, with t
 | `interval`, `retention_days` | Sampling period (10–300 s) and metric history |
 | `stall_minutes`, `slow_fraction` | Thresholds for stalled and slow runs |
 | `disk_warning_gib` | Low disk space alert |
+| `storage_minutes` | How often experiment sizes are measured, on a separate thread |
+| `restart_alert` | Alert after this many restarts of one run within an hour |
+| `web_url`, `web_timeout` | Optional check that a YSocial page answers, e.g. `"http://127.0.0.1:8080/"`; off by default |
 | `gpu`, `ray`, `processes`, `scheduler_logs`, `ollama_url` | Optional probes |
 | `archive_root`, `archive_mount`, `archive_uuid`, `retired_root` | Optional, read-only archive monitoring |
 

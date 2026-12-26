@@ -12,6 +12,7 @@ DEFAULTS = dict(
     theme="textual-dark", gpu=True, ray=True, ray_dir="", processes=False,
     scheduler_logs=False, ollama_url="", archive_root="", archive_mount="",
     archive_uuid="", retired_root="", archive_service="", archive_timer="",
+    web_url="", web_timeout=10, restart_alert=3,
 )
 
 def root(var, fallback):
@@ -49,7 +50,7 @@ def validate(values):
     cfg = DEFAULTS | values
     if cfg["language"] not in ("en", "it"):
         raise ValueError("language must be en or it")
-    for key in ("interval","retention_days","stall_minutes","disk_warning_gib","storage_minutes","archive_minutes"):
+    for key in ("interval","retention_days","stall_minutes","disk_warning_gib","storage_minutes","archive_minutes","restart_alert"):
         if cfg[key] < 1:
             raise ValueError(f"Invalid {key}")
     if not 10 <= cfg["interval"] <= 300 or not 0 < cfg["slow_fraction"] < 1:
@@ -66,6 +67,12 @@ def validate(values):
     for key in ("archive_timer","archive_service"):
         if cfg[key] and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]*",cfg[key]):
             raise ValueError("Invalid systemd unit")
+    if not 1 <= cfg["web_timeout"] <= 60:
+        raise ValueError("Use web_timeout 1..60")
+    if cfg["web_url"]:
+        u = urlsplit(cfg["web_url"])
+        if u.scheme not in ("http","https") or not u.hostname or u.username is not None or u.query or u.fragment:
+            raise ValueError("web_url must be a plain http(s) address without credentials or query")
     if cfg["ollama_url"]:
         u = urlsplit(cfg["ollama_url"])
         if (u.scheme != "http" or u.hostname not in ("127.0.0.1","::1")

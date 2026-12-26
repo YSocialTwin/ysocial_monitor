@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os,time,json,asyncio,tempfile,statistics
+import os,re,time,json,asyncio,tempfile,statistics
 from collections import Counter,defaultdict
 from . import engine as E
 from .i18n import tr, label, alert, model, group_name, plan_name
@@ -50,6 +50,30 @@ def speed(e):
     return '—'
 
 
+def fit(text,n):
+    """Shorten in the middle, so that names differing only in their suffix stay distinct."""
+    return text if len(text)<=n else text[:(n-1)//2]+'…'+text[-(n//2):]
+
+
+def restarted(e):
+    return f" ↻{e['restarts']}" if e.get('restarts') else ''
+
+
+def web_badge(web):
+    """Short form for the header, which has to fit 80 columns."""
+    if not web:
+        return ''
+    text=f"Web {web['ms']}ms" if web['ok'] else 'Web '+tr('DOWN','KO')
+    return text+(f" {web['failures']}✗" if web.get('failures') else '')
+
+
+def web_status(web):
+    if not web:
+        return ''
+    text=f"Web {web['ms']} ms" if web['ok'] else 'Web '+tr('DOWN','NON RISPONDE')+(f" ({web['code']})" if web['code'] else '')
+    return text+(f" · {web['failures']} {tr('failed in 1h','falliti in 1h')}" if web.get('failures') else '')
+
+
 def avg(rows):
     v=[e['frac'] for e in rows]
     return statistics.mean(v) if v and None not in v else None
@@ -65,8 +89,9 @@ def summary(s):
     rows=s['rows']
     cnt=Counter(e['cat'] for e in rows)
     gpu=r['gpu'][0] if r['gpu'] else []
+    web=web_badge(r.get('web'))
     return [f" CPU {r['cpu']:.0f}%   RAM {usage(r['ram'])}   GPU "+(f"{gpu[1]}%  {gpu[4]}°C  {gpu[5]}W" if len(gpu)>=6 else '—')+f"   {tr('Local free','Spazio libero')} {size(r['local'][2])}",
-            f" LIVE {cnt['Live']}   {tr('QUEUED','PIANO')} {cnt['Piano']}   {tr('DONE','FINITI')} {cnt['Finiti']}   {tr('STOPPED','FERMI')} {cnt['Fermi']}   {tr('FAILED','FALLITI')} {cnt['Falliti']}   ALERT {len(s['alerts'])}",
+            f" LIVE {cnt['Live']}   {tr('QUEUED','PIANO')} {cnt['Piano']}   {tr('DONE','FINITI')} {cnt['Finiti']}   {tr('STOPPED','FERMI')} {cnt['Fermi']}   {tr('FAILED','FALLITI')} {cnt['Falliti']}   ALERT {len(s['alerts'])}"+(f"   {web}" if web else ''),
             f" Scheduler {'ON' if st['on'] else 'OFF'}   {st['hour']} {tr('completed in 1h','finiti in 1h')}   ETA {span(st['eta'])}   {tr('finish ~','fine ~')}{finish(st['eta'])}   Ray {r['ray']} {tr('estimated workers','worker stimati')}"]
 
 
@@ -77,6 +102,8 @@ def detail(e):
     yield f"{bar(e['frac'],20)}  {tr('source','fonte')} {label(e['source'])}   round {clean(e['rounds'])}/{clean(e['target'])}"
     yield f"{tr('Speed','Velocità')} {speed(e)}   {spark(e['trend'])}   ETA {span(e['eta'])}   {tr('finish ~','fine ~')}{finish(e['eta'])}"
     yield f"{tr('Observed since','Osservato da')} {clock(e['start']) if e.get('start') else '—'}   {tr('observed duration','durata osservata')} {span(e['age'])}   {tr('unchanged','invariato')} {span(e['idle'])}"
+    if e.get('restarts'):
+        yield f"{tr('Restarts observed','Riavvii osservati')} {e['restarts']}   {tr('in the last hour','nell’ultima ora')} {e['restarts_hour']}   {tr('latest','ultimo')} {clock(e['last_restart'])}"
     yield '    '.join(label(k)+' '+clean(s.get(k)) for k in ('agents','posts','reactions','mentions'))
     yield f"Storage {label(e['storage'])}   {size(e['bytes'])}   {tr('server PID','PID server')} {clean(e['server_pid'])}   {tr('DB status','stato DB')} {clean(e['exp_status'])}"
     yield clean(e['db_name'])
@@ -94,6 +121,9 @@ def resources(s):
             yield f'{g[0]}   {g[1]}%   VRAM {g[2]}/{g[3]} MiB   {g[4]}°C   {g[5]} W'
     if not r['gpu']:
         yield tr('GPU  ·  nvidia-smi unavailable','GPU  ·  nvidia-smi non disponibile')
+    web=r.get('web')
+    if web:
+        yield f"{web_status(web)}   {tr('last hour','ultima ora')}  {spark(web.get('trend',[]))}   {web.get('checks',0)} {tr('checks','controlli')}"
     yield f"Ray  ~{r['ray']} worker   /dev/shm {usage(r['shm'])}   {tr('Ray disk usage','spazio Ray')} {size(r['ray_bytes'])}"
     yield 'Ollama   '+(tr('disabled','disattivato') if not CFG['ollama_url'] else tr('unreachable','non raggiungibile') if r['ollama'] is None else '  '.join(f'{name} VRAM {size(n)}' for name,n in r['ollama']) or tr('no models loaded','nessun modello'))
     yield tr('PID       CPU       RSS       PROCESS','PID       CPU       RSS       PROCESSO')
@@ -117,7 +147,8 @@ HELP_IT=['1–8 viste   Tab avanti   frecce e PgUp/PgDn per scorrere   mouse: se
       'r/m = round stimati al minuto   %/h = punti percentuali/ora   — = dati insufficienti',
       'Piano mostra gruppi incompleti anche a scheduler OFF. ETA e ordine sono indicativi.',
       'Storico include fermi e falliti. Log = ultimi 60 eventi dello scheduler.',
-      'Durata e velocità sono osservate dal collector. Nessun comando modifica le simulazioni.']
+      'Durata e velocità sono osservate dal collector. Nessun comando modifica le simulazioni.',
+      '↻ = riavvii osservati (nuovo PID prima del termine). Invio su un avviso apre l’esperimento.']
 
 
 HELP_EN = [
@@ -129,6 +160,7 @@ HELP_EN = [
     "Scheduled includes unfinished groups even when the scheduler is off. Queue times are estimates.",
     "History includes stopped and failed jobs. Logs show the 60 latest scheduler events when enabled.",
     "Timing and speed come from the collector. No action modifies a simulation.",
+    "↻ = restarts observed (new PID before completion). Enter on an alert opens the experiment.",
 ]
 
 
@@ -149,8 +181,12 @@ def view(app,s,width):
             add(t)
     elif tab==7 and not CFG['scheduler_logs']:
         add(tr('Logs disabled · enable with scheduler_logs = true','Log disattivati · scheduler_logs = true'))
-    elif tab in (4,6,7):
-        for t in (resources(s) if tab==4 else map(alert,s['alerts']) if tab==6 else s['logs']):
+    elif tab==6:
+        for message in s['alerts']:
+            found=re.match(r'#(\d+)  ',message)
+            add(alert(message),int(found[1]) if found else None)
+    elif tab in (4,7):
+        for t in (resources(s) if tab==4 else s['logs']):
             add(t)
     else:
         if tab==5:
@@ -169,6 +205,9 @@ def view(app,s,width):
                 mean=span(statistics.mean(times) if times else None)
                 add(f"{group[:21]:21} {bar(avg(members))}   ✓ {counts['Finiti']}   ▶ {counts['Live']}   ◷ {counts['Piano']}   {tr('start ~','avvio ~')}{finish(wait)}  {tr('mean ','media ')}{mean}")
         cats={0:['Live','Piano','Finiti','Falliti','Fermi'],1:['Live'],2:['Live','Piano'],3:['Finiti','Falliti','Fermi'],5:['Live','Piano','Finiti','Falliti','Fermi']}[tab]
+        # Names use the room they need, up to what still leaves state and ETA on screen.
+        longest=max((len(e['name']) for e in rows),default=0)
+        namew=max(14,min(longest,width-(57 if width<100 else 61)))
         for cat in cats:
             groups=defaultdict(list)
             for e in rows:
@@ -200,11 +239,12 @@ def view(app,s,width):
                     if tab==5:
                         txt=f"{label(e['storage']):10} {size(e['bytes']):>7}   {nm}"
                     else:
-                        tail=(f"{tr('start ~','avvio ~')}{finish(e.get('wait'))}" if cat=='Piano' else f"{label(health)}  {speed(e)}  ETA {span(e['eta'])}" if cat=='Live' else label(e['storage']))
-                        txt=f"{bar(f,6 if width<100 else 10)}  {nm[:max(12,min(29,width-66))]:{max(12,min(29,width-66))}}  {tail}"
+                        tail=(f"{tr('start ~','avvio ~')}{finish(e.get('wait'))}" if cat=='Piano' else f"{label(health)}{restarted(e)}  {speed(e)}  ETA {span(e['eta'])}" if cat=='Live' else label(e['storage'])+restarted(e))
+                        txt=f"{bar(f,6 if width<100 else 10)}  {fit(nm,namew):{namew}}  {tail}"
                         if not app.compact:
                             txt+=f"   {model(e)}   {spark(e['trend'])}"
-                    add(f"   {e['id']:4}   "+txt,e['id'],'bold red' if health in ('STALLED','FAILED','PID ASSENTE','INCONSISTENT','Falliti') else '')
+                    style='bold red' if health in ('STALLED','FAILED','PID ASSENTE','INCONSISTENT','Falliti') else 'bold yellow' if health=='SLOW' else ''
+                    add(f"   {e['id']:4}   "+txt,e['id'],style)
     return lines or [(tr('No items in this view','Nessun elemento in questa vista'),None,'')]
 import math
 
