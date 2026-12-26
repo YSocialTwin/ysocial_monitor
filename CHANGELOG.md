@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+- The installer checks for conflicting commands before installing anything, instead of stopping halfway.
+- Upgrades reuse the interpreter of the existing installation when it is no longer on `PATH`.
+
 ### Added
 - `ysocial-update`: pulls the checkout and reinstalls the monitor, commands and aliases.
 - README table of the operations commands.

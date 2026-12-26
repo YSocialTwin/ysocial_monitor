@@ -73,7 +73,7 @@ ysocial-update --check    # only list the new commits
 ysocial-update --no-pull  # reinstall from the checkout as it is
 ```
 
-The installer writes `ysocial-update`: it remembers where the checkout is and the options you used, so keep the checkout. It only fast-forwards, and stops if your branch has diverged. Profiles, history and backups are preserved. Restart a running dashboard or collector to load the new code; update the operations commands when no jobs are running. Installations made before this command existed need one `git pull && bash install.sh`.
+The installer writes `ysocial-update`: it remembers where the checkout is and the options you used, so keep the checkout. It only fast-forwards, and stops if your branch has diverged. If `~/.local/bin` already holds `ysocial-*` commands of your own, the installer lists them and stops before changing anything. Profiles, history and backups are preserved. Restart a running dashboard or collector to load the new code; update the operations commands when no jobs are running. Installations made before this command existed need one `git pull && bash install.sh`.
 
 ## Usage
 

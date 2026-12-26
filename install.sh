@@ -20,21 +20,25 @@ os=$(uname)
 [[ $os == Linux || $os == Darwin ]] || fail "Only Linux and macOS are supported."
 [[ $EUID != 0 ]] || fail "Run as your own account, not as root."
 
+venv="$HOME/.local/share/ysocial-monitor/venv"
 suitable() { "$1" -I -c 'import sys, venv, ensurepip; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }
 python=
-for c in "${YSOCIAL_PYTHON:-}" python3.13 python3.12 python3.11 python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+# An upgrade can reuse the interpreter behind the existing installation, even when it is no longer on PATH (sudo, conda).
+previous=$("$venv/bin/python" -I -c 'import sys; print(sys._base_executable)' 2>/dev/null || true)
+for c in "${YSOCIAL_PYTHON:-}" "$previous" python3.13 python3.12 python3.11 python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
   [[ -n $c ]] || continue
   p=$(command -v "$c" || true)
   if [[ -n $p ]] && suitable "$p"; then python=$p; break; fi
 done
 [[ -n $python ]] || fail "Python 3.11+ with venv not found (macOS: brew install python@3.12; Debian/Ubuntu: apt install python3-venv). Or set YSOCIAL_PYTHON."
 
-venv="$HOME/.local/share/ysocial-monitor/venv"
 bin="$HOME/.local/bin"
 link="$bin/ysocial-monitor"
 if [[ -e $link || -L $link ]] && [[ $(readlink "$link") != "$venv/bin/ysocial-monitor" ]]; then fail "$link exists and was not created by this installer (pipx?). Remove it first."; fi
 updater="$bin/ysocial-update"
 if [[ -e $updater || -L $updater ]] && ! grep -qF '# ysocial-update: generated' "$updater"; then fail "$updater exists and was not created by this installer. Remove it first."; fi
+# Everything that can stop the operations installer is checked before anything changes.
+if (( ops )); then bash ops/install.sh --check ${side[@]+"${side[@]}"}; fi
 "$python" -m venv "$venv"
 "$venv/bin/python" -m pip install --quiet .
 mkdir -p "$bin"

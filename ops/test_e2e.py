@@ -82,6 +82,13 @@ with closing(sqlite3.connect(ROOT / "y_web/db/dashboard.db")) as c, c:
 # 1. One installer: monitor, every command and every alias, in the login shell of the platform.
 shell = shutil.which("zsh" if MAC else "bash")
 env = dict(os.environ, SHELL=shell)
+# A command of the user's own stops the installer before it changes anything.
+BIN.mkdir(parents=True, exist_ok=True)
+(BIN / "ysocial-stop").write_text("#!/bin/sh\n# mine\n")
+assert "ysocial-stop" in run("bash", REPO / "install.sh", env=env, ok=False)
+assert not (BIN / "ysocial-monitor").exists() and not (HOME / ".local/share/ysocial-monitor").exists()
+assert not (HOME / ".local/lib/ysocial-ops").exists() and (BIN / "ysocial-stop").read_text().endswith("# mine\n")
+(BIN / "ysocial-stop").unlink()
 run("bash", REPO / "install.sh", env=env)
 run("bash", REPO / "install.sh", env=env)  # idempotent upgrade
 commands = run("bash", "-c", f'. "{REPO}/ops/aliases.bash"; echo "${{ysocial_commands[@]}}"').split()
