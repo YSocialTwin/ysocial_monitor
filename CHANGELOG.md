@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.5.1
+
+### Fixed
+- Statistics: the Python of YSocial is also found when it is started with a bare `python` from a conda or virtual environment, or under another program name from the YSocial folder. The error lists the interpreters tried.
+
 ## 4.5.0
 
 ### Added

@@ -170,6 +170,28 @@ def main():
         finally:
             server.shutdown()
 
+        # YSocial started with a bare "python" from a conda environment is found.
+        import psutil
+        conda = tmp / "conda"
+        (conda / "bin").mkdir(parents=True)
+        (conda / "bin" / "python").symlink_to(sys.executable)
+
+        class Running:
+            info = dict(uids=type("U", (), {"real": os.getuid()}), cmdline=["python", "y_social.py"])
+
+            def environ(self):
+                return dict(PATH=str(conda / "bin"), CONDA_PREFIX=str(conda))
+
+            def cwd(self):
+                raise psutil.AccessDenied()
+
+            def exe(self):
+                return str(conda / "bin" / "python")
+
+        assert str(conda / "bin" / "python") in stats.of_process(Running(), web.parent)
+        Running.info = dict(Running.info, cmdline=["bash", "other.sh"])
+        assert stats.of_process(Running(), web.parent) == []
+
         configure(stats_plugin=str(stub(tmp / "plugin")))
         assert stats.runtime()[1]["version"] == "0-stub"
         for experiment, code in ((9, "no_experiment"), (2, "no_folder"), (3, "no_folder")):

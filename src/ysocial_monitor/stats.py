@@ -6,6 +6,7 @@ The plugin runs under the Python of YSocial (it needs its libraries), so it is r
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,27 +39,49 @@ def plugin_folder():
     return folder
 
 
+def of_process(process, root):
+    """The Pythons a process of YSocial may be running with."""
+    info = process.info
+    command = info["cmdline"] or []
+    if not command or not info["uids"] or info["uids"].real != os.getuid():
+        return []
+    named = any("y_social" in Path(part).name for part in command[:4])
+    if not named:
+        # Started otherwise (python -m, gunicorn, a wrapper): a process working in the YSocial folder.
+        try:
+            if Path(process.cwd()) != root:
+                return []
+        except (psutil.Error, OSError):
+            return []
+    try:
+        environment = process.environ()
+    except (psutil.Error, OSError):
+        environment = {}
+    # A virtual environment is seen in the command or in the environment, not in the executable.
+    found = []
+    first = command[0]
+    if os.path.isabs(first):
+        found.append(first)
+    elif os.sep not in first:
+        found.append(shutil.which(first, path=environment.get("PATH", "")) or "")
+    for variable in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+        if environment.get(variable):
+            found.append(str(Path(environment[variable]) / "bin" / "python"))
+    try:
+        found.append(process.exe())
+    except (psutil.Error, OSError):
+        pass
+    return [p for p in found if Path(p).name.startswith("python")]
+
+
 def pythons():
     """Where the Python of YSocial may be, best first."""
     if E.CFG["stats_python"]:
         return [str(E.absolute(E.CFG["stats_python"]))]
+    root = E.EXP.parent.parent
     found = []
     for process in psutil.process_iter(["pid", "uids", "cmdline"]):
-        try:
-            command = process.info["cmdline"] or []
-            if not process.info["uids"] or process.info["uids"].real != os.getuid():
-                continue
-            if not any(Path(part).name in ("y_social.py", "y_social_launcher.py") for part in command[1:4]):
-                continue
-            # A virtual environment is seen in the command or in the environment, not in the executable.
-            if os.path.isabs(command[0]) and "python" in Path(command[0]).name:
-                found.append(command[0])
-            virtual = process.environ().get("VIRTUAL_ENV")
-            if virtual:
-                found.append(str(Path(virtual) / "bin" / "python"))
-        except (psutil.Error, OSError):
-            continue
-    root = E.EXP.parent.parent
+        found += of_process(process, root)
     found += [str(root / name / "bin" / "python") for name in (".venv", "venv")]
     found.append(sys.executable)
     return [p for p in dict.fromkeys(found) if Path(p).is_file()]
@@ -97,7 +120,8 @@ def runtime():
         if key in _working:
             return _working[key]
     problem = "no Python found"
-    for python in pythons():
+    tried = pythons()
+    for python in tried:
         try:
             facts = run(python, "check", request(""), 60)
         except Unavailable as exc:
@@ -107,7 +131,7 @@ def runtime():
             _working[key] = python, facts
         return python, facts
     raise Unavailable("no_python", "No Python can load SimulationShelf; set stats_python in the profile to the "
-                                   f"Python that runs YSocial. Last error: {problem}")
+                                   f"Python that runs YSocial. Tried: {', '.join(tried) or 'none'}. Last error: {problem}")
 
 
 def folder_of(experiment):
