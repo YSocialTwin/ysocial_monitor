@@ -23,14 +23,37 @@ jobs:
       - run: python -m pip install .
       - run: python tests/smoke.py --ui
 
-  linux-ops:
-    runs-on: ubuntu-latest
+  operations:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y screen lsof
+      - name: Second filesystem (ext4)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y screen lsof zsh
+          truncate -s 300M "$RUNNER_TEMP/archive.img"
+          mkfs.ext4 -q "$RUNNER_TEMP/archive.img"
+          sudo mkdir -p /mnt/ysarchive
+          sudo mount -o loop "$RUNNER_TEMP/archive.img" /mnt/ysarchive
+          sudo chown "$USER" /mnt/ysarchive
+          echo "YSOCIAL_TEST_VOLUME=/mnt/ysarchive" >> "$GITHUB_ENV"
+      - name: Second filesystem (APFS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil create -size 300m -fs APFS -volname ysarchive "$RUNNER_TEMP/archive.dmg"
+          hdiutil attach "$RUNNER_TEMP/archive.dmg"
+          sudo chown "$USER" /Volumes/ysarchive
+          echo "YSOCIAL_TEST_VOLUME=/Volumes/ysarchive" >> "$GITHUB_ENV"
+      - run: python -m pip install "psutil>=6,<8"
       - run: python ops/test_control.py
       - run: python ops/test_runtime.py
       - run: python ops/test_online.py
+      - name: Installer, commands, aliases, start/stop, archive
+        run: YSOCIAL_E2E=1 python ops/test_e2e.py

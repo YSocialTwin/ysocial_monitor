@@ -1,5 +1,5 @@
 """YSocial monitor. Read dashboard in one transaction. Never open simulation DBs."""
-import os, json, sqlite3, time, subprocess, shutil, re, statistics, heapq, fcntl
+import os, sys, json, plistlib, sqlite3, time, subprocess, shutil, re, statistics, heapq, fcntl
 import urllib.request
 from pathlib import Path
 from contextlib import closing
@@ -30,11 +30,32 @@ def mounted_ok():
         return False
     if MOUNT:
         if CFG['archive_uuid']:
-            if run('findmnt','-n','-o','UUID','--mountpoint',str(MOUNT)) != CFG['archive_uuid']:
+            if volume_uuid(MOUNT) != CFG['archive_uuid']:
                 return False
         elif not MOUNT.is_mount():
             return False
     return ARCHIVE.is_dir()
+
+
+
+def volume_uuid(path):
+    """UUID of the filesystem mounted at path: findmnt on Linux, diskutil on macOS."""
+    if sys.platform != 'darwin':
+        return run('findmnt','-n','-o','UUID','--mountpoint',str(path))
+    if not path.is_mount():
+        return ''
+    try:
+        return plistlib.loads(run('/usr/sbin/diskutil','info','-plist',str(path),timeout=30).encode()).get('VolumeUUID','')
+    except (ValueError, plistlib.InvalidFileException):
+        return ''
+
+
+
+def is_ray_worker(p,name):
+    if name.startswith('ray::') or name=='ray_worker':
+        return True
+    # macOS keeps the Python executable as process name; Ray renames argv[0] only.
+    return sys.platform=='darwin' and name.lower().startswith('python') and ''.join(p.cmdline()[:1]).startswith('ray::')
 
 
 
@@ -243,7 +264,7 @@ def resources(mounted):
     for p in psutil.process_iter() if CFG['processes'] or CFG['ray'] else []:
         try:
             name=clean(p.name())
-            if CFG['ray'] and (name.startswith('ray::') or name=='ray_worker'):
+            if CFG['ray'] and is_ray_worker(p,name):
                 r['ray']+=1
             if CFG['processes']:
                 r['procs'].append([p.pid,name,p.cpu_percent(),p.memory_info().rss])

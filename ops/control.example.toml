@@ -1,4 +1,4 @@
-# Only for the optional Linux operations kit. Resolve ~ as the service user.
+# Only for the operations commands (Linux, macOS). Resolve ~ as the service user.
 checkout = "~/YSocial"
 # Interpreter or argv prefix. Relative executable paths start at checkout.
 launcher = [".venv/bin/python"]
@@ -9,7 +9,7 @@ screen = "ysocial_run"
 ray_tmp = "~/tmp"
 # GNU Screen executable. Blank uses /usr/bin/screen.
 screen_bin = ""
-# Optional archive on a dedicated ext4 mount. Leave both blank to disable.
+# Optional archive on a dedicated mount: ext4 on Linux, APFS on macOS. Leave both blank to disable.
 archive_mount = ""
 archive_uuid = ""
 # Folder on the archive mount that holds experiments/ and staging/.

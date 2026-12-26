@@ -1,4 +1,4 @@
-# Source from Bash. Optional YSOCIAL_ACCOUNT selects the service account.
+# Source from Bash or zsh. Optional YSOCIAL_ACCOUNT selects the service account.
 ysocial_commands=(ysocial ysocial-start ysocial-status ysocial-stop ysocial-restart
   ysocial-storage ysocial-preview ysocial-archive-preview ysocial-archive ysocial-restore
   ysocial-cleanup ysocial-verify ysocial-online ysocial-archive-log)
@@ -9,7 +9,7 @@ ysocial_define_aliases() {
   if [[ -n ${YSOCIAL_ACCOUNT:-} && $YSOCIAL_ACCOUNT != "$(id -un)" ]]; then
     [[ $YSOCIAL_ACCOUNT =~ ^[a-z_][a-z0-9_-]*$ ]] || return 1
     local dir
-    dir=$(getent passwd "$YSOCIAL_ACCOUNT" | cut -d: -f6)
+    eval "dir=~$YSOCIAL_ACCOUNT"  # the name is validated above; works without getent
     [[ $dir == /* ]] || return 1
     printf -v prefix 'sudo -u %q -H -- %q' "$YSOCIAL_ACCOUNT" "$dir/$suffix"
   else

@@ -4,6 +4,11 @@ import argparse, collections, ctypes, fcntl, hashlib, json, os, re, shutil, sqli
 from pathlib import Path
 from contextlib import closing
 
+MAC=sys.platform=='darwin'
+if MAC:
+    import macos
+FSTYPE='apfs' if MAC else 'ext4'
+
 HOME=Path.home()
 WEB=None  # <checkout>/y_web, set from the profile
 MOUNT=None
@@ -15,8 +20,8 @@ def check(test,msg):
 def paths():
     return WEB/'experiments', MOUNT/ARCHIVE_DIR/'experiments', MOUNT/ARCHIVE_DIR/'staging'
 def mount():
-    r=subprocess.check_output(['findmnt','-n','-o','UUID,FSTYPE,OPTIONS','--mountpoint',str(MOUNT)],text=True).split()
-    check(len(r)==3 and r[:2]==[UUID,'ext4'] and 'rw' in r[2].split(','),'Archive assente, errato o non scrivibile')
+    r=macos.volume(MOUNT) if MAC else subprocess.check_output(['findmnt','-n','-o','UUID,FSTYPE,OPTIONS','--mountpoint',str(MOUNT)],text=True).split()
+    check(len(r)==3 and r[:2]==[UUID,FSTYPE] and 'rw' in r[2].split(','),'Archive assente, errato o non scrivibile')
     local,archive,stage=paths()
     for p in (local,archive.parent,archive,stage):
         check(p.resolve()==p and p.is_dir() and p.stat().st_uid==os.getuid() and os.access(p,os.W_OK|os.X_OK),f'Percorso non valido: {p}')
@@ -86,9 +91,14 @@ def inspect(p,hashes=False):
         result[str(f.relative_to(p))]=(directory,0 if directory else st.st_size,digest)
     return result,size,int((time.time()-last)/60)
 def closed(p):
+    if MAC:
+        check(not macos.open_by_others(p),'File aperti')
+        return
     q=subprocess.run(['lsof','-nP','-w','+D',str(p)],capture_output=True,timeout=60)
     check(q.returncode==1 and not q.stdout and not q.stderr,'File aperti o controllo lsof non riuscito')
 def exchange(a,b,flag=2):
+    # 2 swaps the two names atomically, 1 renames only if the destination is free.
+    if MAC: return macos.rename(a,b,flag==2)
     libc=ctypes.CDLL(None,use_errno=True)
     if libc.renameat2(-100,os.fsencode(a),-100,os.fsencode(b),flag):
         n=ctypes.get_errno(); raise OSError(n,os.strerror(n))
@@ -134,6 +144,12 @@ def quiet(p):
 @contextmanager
 def observe(p):
     # Segnala scritture, variazioni di metadati, spostamenti interni e overflow.
+    if MAC:
+        for f in tree(p):
+            check(not f.is_symlink() and not f.is_mount(),'Link o mount inatteso')
+        with macos.observe(p,'Modifiche durante il trasferimento') as verify:
+            yield verify
+        return
     libc=ctypes.CDLL(None,use_errno=True)
     fd=libc.inotify_init1(os.O_CLOEXEC|os.O_NONBLOCK)
     check(fd>=0,'inotify non disponibile')
@@ -156,7 +172,7 @@ def eligible(i,name):
     check(x and x[0]==name and not x[1],'Stato, percorso o client cambiati')
 def write_json(p,value):
     with p.open('x') as out:
-        json.dump(value,out);out.flush();os.fsync(out.fileno())
+        json.dump(value,out);out.flush();(macos.full_sync if MAC else os.fsync)(out.fileno())
     flush(p.parent)
 def snapshot(src,dst):
     shutil.copytree(src,dst,symlinks=True)
@@ -169,7 +185,7 @@ def snapshot(src,dst):
     dbcheck(dst)
     for f in tree(dst):
         if f.is_file():
-            with f.open('rb') as stream: os.fsync(stream.fileno())
+            with f.open('rb') as stream: (macos.full_sync if MAC else os.fsync)(stream.fileno())
     for d,_,_ in os.walk(dst,topdown=False): flush(d)
     return sig
 def move(i,name,minutes,restore=False):

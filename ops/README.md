@@ -1,14 +1,14 @@
-# Linux controls for YSocial
+# YSocial operations (Linux and macOS)
 
 [← ysocial_monitor](../README.md)
 
 **These tools can stop jobs and move or delete data.** Read [SECURITY.md](../SECURITY.md) first.
 
-These optional tools run alongside a **local source checkout** with SQLite. The dashboard package is independent. Installing the wheel alone provides only the monitor. This directory also works without the monitor. Bash commands and documentation use English names. The stop and storage diagnostics are mostly in Italian; the profile's `language` option applies to the monitor only.
+These tools run alongside a **local source checkout** of YSocial with SQLite. `bash install.sh` in the repository root installs them with the monitor; `bash ops/install.sh` installs only these commands. Installing the wheel alone provides only the monitor. Bash commands and documentation use English names. The stop and storage diagnostics are mostly in Italian; the profile's `language` option applies to the monitor only.
 
 ## 1. Prepare one dedicated application account
 
-Use Linux with /proc, GNU Screen (at /usr/bin/screen unless `screen_bin` says otherwise), Bash, Python 3.11+ with SQLite (the system one by default), and an existing Python runtime with YSocial dependencies. On recent Ubuntu run as an administrator:
+Use Linux or macOS with GNU Screen (at /usr/bin/screen unless `screen_bin` says otherwise), Bash, `lsof`, Python 3.11+ with SQLite, and an existing Python runtime with YSocial dependencies. On macOS Screen and `lsof` are preinstalled; get Python with `brew install python@3.12` or from python.org (the one shipped with macOS is too old). On recent Ubuntu run as an administrator:
 
     sudo apt install python3 screen lsof util-linux
 
@@ -16,11 +16,11 @@ Use the application's unprivileged account for the rest. The application must su
 
 From the root of this repository:
 
-    bash ops/install.sh
+    bash install.sh
     nano ~/.config/ysocial-ops/control.toml
     export PATH="$HOME/.local/bin:$PATH"
 
-The scripts run with `/usr/bin/python3`; if that is older than 3.11, choose another interpreter with `YSOCIAL_OPS_PYTHON=/absolute/path/to/python3 bash ops/install.sh`. Persist the PATH line in ~/.bashrc if needed. The installer preserves existing configuration, refuses conflicting commands and installs no services. For upgrades, stop existing jobs in a maintenance window, back up the profile and old commands, and rerun the installer. Remove stale aliases from shell startup files before opening a fresh shell. Check resolution with:
+On Linux the scripts run with `/usr/bin/python3`, or with the first Python 3.11+ found. macOS has no `/proc`, so there the installer creates a private environment with `psutil` in `~/.local/lib/ysocial-ops/venv`. `YSOCIAL_OPS_PYTHON=/absolute/path/to/python3` overrides the choice (on macOS it must have `psutil`). `ops/install.sh` alone does not touch shell files: add `~/.local/bin` to `PATH` yourself. The installer preserves existing configuration, refuses conflicting commands and installs no services. For upgrades, stop existing jobs in a maintenance window, back up the profile and old commands, and rerun the installer. Remove stale aliases from shell startup files before opening a fresh shell. Check resolution with:
 
     type -a ysocial ysocial-stop ysocial-monitor
 
@@ -71,13 +71,13 @@ The wrapper must run in the foreground, preserve the working directory, STY, YSO
 
 This executes the configured launcher with a small Python probe and prints the interpreter and environment prefix. It does not launch YSocial or Screen. A manager may perform its own setup. Verify the paths before starting. Restart also runs this probe before stopping the current application. It cannot validate application dependencies or guarantee a successful restart.
 
-### Optional Bash aliases
+### Aliases (bash and zsh)
 
-Executables work in scripts without aliases. In interactive Bash, source the installed aliases as the same user:
+Executables work in scripts without aliases. `install.sh` adds them to your shell; to load them by hand, as the same user:
 
     source ~/.local/lib/ysocial-ops/aliases.bash
 
-For a separate administrator login, copy ops/aliases.bash from the reviewed repository to the administrator's own ~/.config/ysocial-ops/aliases.bash. Add these lines to that administrator's ~/.bashrc, substituting the application account:
+For a separate administrator login, copy ops/aliases.bash from the reviewed repository to the administrator's own ~/.config/ysocial-ops/aliases.bash. Add these lines to that administrator's ~/.bashrc or ~/.zshrc, substituting the application account:
 
     YSOCIAL_ACCOUNT=appuser
     source ~/.config/ysocial-ops/aliases.bash
@@ -109,10 +109,15 @@ Native scheduler stop can reset the current group and mark jobs manual_stop. Res
 
 ## 3. Optional online archive
 
-Leave archive settings empty to disable. Use a separate mounted, writable ext4 filesystem and local storage supporting renameat2 and inotify. As the service user set a shell variable to the actual mount:
+Leave archive settings empty to disable. Use a separate mounted, writable filesystem: **ext4 on Linux, APFS on macOS** (HFS+ and exFAT are not supported). As the service user set a shell variable to the actual mount and read its UUID. On Linux:
 
     volume=/path/to/mount
     findmnt -n -o TARGET,UUID,FSTYPE,OPTIONS --mountpoint "$volume"
+
+On macOS:
+
+    volume=/Volumes/Archive
+    diskutil info "$volume" | grep -E "Volume UUID|File System Personality|Volume Read-Only"
 
 Confirm the expected disk **before creating directories**. Have an administrator create the following private directories if the mount root is not writable by the application account. They must belong to that account.
 
@@ -133,9 +138,19 @@ ysocial-preview is another preview alias. ysocial-online exposes the underlying 
 
 Do not reopen or edit the selected experiment during transfer. File checks and change watches cannot guarantee safety against concurrent writers. Keep independent backups. On mismatch or a missing receipt inspect both copies, staging and the retired directory. Never delete them automatically.
 
-### Optional user timer
+### Optional timer
 
-Only after a successful manual test. This enables bulk transfers **and cleanup** every 15 minutes. Disable any earlier timer first. Run in a login session with a working systemd user manager:
+Only after a successful manual test. This enables bulk transfers **and cleanup** every 15 minutes. Disable any earlier timer first.
+
+**macOS (launchd).** The installer writes the agent definition but does not load it:
+
+    cp ~/.local/lib/ysocial-ops/com.ysocialtwin.ysocial-online.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ysocialtwin.ysocial-online.plist
+    ysocial-archive-log
+
+Remove it with `launchctl bootout gui/$(id -u)/com.ysocialtwin.ysocial-online` and delete the copied file. It runs while you are logged in; macOS may ask to allow access to the archive volume.
+
+**Linux (systemd).** Run in a login session with a working systemd user manager:
 
     mkdir -p ~/.config/systemd/user
     install -m 644 ops/ysocial-online.{service,timer} ~/.config/systemd/user/
@@ -149,4 +164,14 @@ The timer follows the lifetime of the user manager. Run journalctl --user -u yso
     systemctl --user disable --now ysocial-online.timer
     systemctl --user is-active ysocial-online.service
 
-Wait for any active transfer to finish. To uninstall, remove only the installed commands listed in aliases.bash, the two copied units and ~/.local/lib/ysocial-ops. Remove any shell startup lines. Keep profiles, backups, live symlink targets and retained copies until separately reviewed.
+Wait for any active transfer to finish. To uninstall, remove only the installed commands listed in aliases.bash, the copied units or agent, ~/.local/lib/ysocial-ops, the `ysocial-monitor` link with ~/.local/share/ysocial-monitor, and the `# >>> ysocial >>>` block in your shell files. Remove any shell startup lines. Keep profiles, backups, live symlink targets and retained copies until separately reviewed.
+
+## Platform notes
+
+| | Linux | macOS |
+|---|---|---|
+| Process and socket inspection | `/proc` | `psutil` |
+| Archive filesystem | ext4 (`findmnt`, `renameat2`, inotify) | APFS (`diskutil`, `renamex_np`, stat snapshots) |
+| Scheduling | systemd user timer | launchd agent |
+
+On macOS a change made during a transfer is detected by comparing file metadata before and after, and Ray processes are attributed through the Screen process tree. Try orphan recovery (`--cleanup`) with `--dry-run` first.

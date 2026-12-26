@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS counterpart of ysocial-online.timer. The installer replaces @HOME@. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.ysocialtwin.ysocial-online</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@HOME@/.local/bin/ysocial-online</string>
+    <string>cycle</string>
+    <string>--min-age</string>
+    <string>30</string>
+    <string>--apply</string>
+  </array>
+  <key>StartInterval</key><integer>900</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>Nice</key><integer>15</integer>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>@HOME@/Library/Logs/ysocial-online.log</string>
+  <key>StandardErrorPath</key><string>@HOME@/Library/Logs/ysocial-online.log</string>
+</dict>
+</plist>

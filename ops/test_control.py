@@ -8,7 +8,8 @@ import unittest
 class ControlTest(unittest.TestCase):
     def test_control(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d)
+            root=Path(d).resolve()
+            d=str(root)
             f=root/'.config/ysocial-ops/control.toml'
             f.parent.mkdir(parents=True)
             f.write_text(Path(__file__).with_name('control.example.toml').read_text().replace('8080','19191'))

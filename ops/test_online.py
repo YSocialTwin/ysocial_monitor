@@ -1,9 +1,10 @@
-import os,sqlite3,tempfile,time,subprocess,sys
+import os,sqlite3,tempfile,subprocess
 from pathlib import Path
 import storage as m
 from unittest.mock import patch
 name='aaaaaaaa_bbbb_cccc_dddd_eeeeeeeeeeee'
 def test(t,d):
+    t,d=Path(t).resolve(),Path(d).resolve()
     m.HOME=Path(t);m.WEB=m.HOME/'YSocial/y_web';m.MOUNT=Path(d);m.RESERVE=0
     l,h,s=m.paths();a=l/name;b=h/name
     for p in (a,h,s,m.WEB/'db'):p.mkdir(parents=True)
@@ -58,6 +59,6 @@ def test(t,d):
         m.reclaim(1,name);m.move(1,name,5,True)
         assert not a.is_symlink() and f.exists() and b.exists()
     finally:worker.terminate();worker.wait();c.close()
-with tempfile.TemporaryDirectory() as t,tempfile.TemporaryDirectory(dir='/dev/shm') as d,patch.object(m,'mount'):
+with tempfile.TemporaryDirectory() as t,tempfile.TemporaryDirectory(dir=os.environ.get('YSOCIAL_TEST_VOLUME','/dev/shm')) as d,patch.object(m,'mount'):
     test(t,d)
 print('OK')

@@ -4,7 +4,9 @@ action=${0##*/}
 case "$action" in
   ysocial|ysocial-start) action=start ;;
   ysocial-archive-preview|ysocial-storage|ysocial-preview) action=preview ;;
-  ysocial-archive-log) exec journalctl --user -u ysocial-online.service -n 50 "$@" ;;
+  ysocial-archive-log)
+    if [ "$(uname)" = Darwin ]; then exec tail -n 50 "$@" "$HOME/Library/Logs/ysocial-online.log"; fi
+    exec journalctl --user -u ysocial-online.service -n 50 "$@" ;;
   ysocial-*) action=${action#ysocial-} ;;
   *) exit 2 ;;
 esac

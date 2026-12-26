@@ -1,11 +1,12 @@
 """Run real Python and optionally uv, without Screen or a YSocial installation."""
 from pathlib import Path
-import tempfile, os, pwd, subprocess, sys, shutil, venv
+import tempfile, os, pwd, subprocess, shutil, venv
 from unittest.mock import patch
 from types import SimpleNamespace
 
 with tempfile.TemporaryDirectory() as d:
-    home=Path(d)
+    home=Path(d).resolve()
+    d=str(home)
     f=home/'.config/ysocial-ops/control.toml'
     f.parent.mkdir(parents=True)
     f.write_text(Path(__file__).with_name('control.example.toml').read_text())

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Stop the dedicated YSocial screen job and its Ray processes on Linux."""
+"""Stop the dedicated YSocial screen job and its Ray processes (Linux and macOS)."""
 import argparse
 import os
 import pwd
@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from control import ROOT, HOME, OWNER, HOST, PORT, RAY_TMP, matches_environment, NAME, SCREEN
+MAC = sys.platform == "darwin"
+if MAC:
+    import macos
 DEAD = {"Z", "X", "x"}
 SHELLS = {"bash", "sh", "dash", "zsh", "fish", "ksh"}
 RAY_COMPONENTS = re.compile(
@@ -39,6 +42,7 @@ class Proc:
     @property
     def ray(self):
         return (self.name in {"raylet", "gcs_server", "ray::IDLE", "ray_worker"}
+                or any(a.startswith("ray::") for a in self.args[:1])
                 or self.name.startswith("ray::")
                 or any(RAY_COMPONENTS.search(arg) for arg in self.args)
                 or any(Path(arg).name in {"raylet", "gcs_server"} for arg in self.args[:1]))
@@ -75,6 +79,8 @@ def verified(p):
     return p.project_env and p.cwd==str(ROOT) and bool(re.fullmatch(r"\d+[.]"+NAME,p.sty))
 
 def listening():
+    if MAC:
+        return macos.listening(HOST, PORT)
     for name in ("tcp","tcp6"):
         try:
             rows=Path("/proc/net",name).read_text().splitlines()
@@ -93,6 +99,13 @@ def diagnostic(p):
     return f"PID {p.pid} PPID {p.ppid} {p.name!r} script={script!r}"
 
 def proc(path):
+    if MAC:
+        info = macos.process(int(path.name))
+        if info is None:
+            return None
+        env = info.pop("env")
+        sty = next((os.fsdecode(x[4:]) for x in env if x.startswith(b"STY=")), "")
+        return Proc(sty=sty, project_env=matches_environment(env), **info)
     if path.stat().st_uid != os.getuid():
         return None
     data = (path/"stat").read_text(errors="replace")
@@ -117,7 +130,8 @@ def proc(path):
 
 def scan():
     result = {}
-    for path in Path("/proc").iterdir():
+    entries = [Path(str(i)) for i in macos.pids()] if MAC else Path("/proc").iterdir()
+    for path in entries:
         if not path.name.isdigit():
             continue
         try:
@@ -155,7 +169,7 @@ def children(ps, roots):
 def send(p, sig, driver=False):
     # A pidfd plus start time keeps a recycled PID out of the signal path.
     try:
-        fd = os.pidfd_open(p.pid)
+        fd = None if MAC else os.pidfd_open(p.pid)
         try:
             now = proc(Path("/proc")/str(p.pid))
             if not now or now.key!=p.key or now.state in DEAD:
@@ -164,9 +178,13 @@ def send(p, sig, driver=False):
                 if not (verified(now) and now.sty==p.sty and job(now) and job(now)==job(p)):
                     return
             if driver or now.ray:
-                signal.pidfd_send_signal(fd, sig)
+                if MAC:
+                    os.kill(p.pid, sig)
+                else:
+                    signal.pidfd_send_signal(fd, sig)
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
     except (ProcessLookupError, FileNotFoundError):
         pass
 
@@ -515,6 +533,11 @@ def owner_socket(app,conn):
         current=proc(path)
         if not current or current.key!=app.key or not current.app or current.state in DEAD:
             break
+        if MAC:
+            if macos.owns_connection(app.pid,conn.sock.getsockname(),conn.sock.getpeername()):
+                return
+            time.sleep(.05)
+            continue
         matches={f"socket:[{r[9]}]" for row in Path("/proc/net/tcp").read_text().splitlines()[1:]
                  if (r:=row.split())[1:4]==[remote,local,"01"] and r[9]!="0"}
         for fd in (path/"fd").iterdir() if matches else ():
@@ -527,6 +550,8 @@ def owner_socket(app,conn):
     raise RuntimeError("Connessione non verificata sul processo YSocial. Usa --wait-native.")
 
 def listeners():
+    if MAC:
+        return macos.listeners(PORT)
     result=[]
     for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
         r=line.split()
@@ -549,9 +574,9 @@ def local_app(sid,wait=10):
         for p in ps.values():
             if not (p.name.startswith("python") and p.app and p.state not in DEAD):
                 continue
-            sockets=set()
+            sockets={f"pid:{p.pid}"} if MAC else set()
             try:
-                for fd in (Path("/proc")/str(p.pid)/"fd").iterdir():
+                for fd in () if MAC else (Path("/proc")/str(p.pid)/"fd").iterdir():
                     try:
                         sockets.add(os.readlink(fd))
                     except FileNotFoundError:

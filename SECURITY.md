@@ -8,8 +8,8 @@ Keep configuration and state outside the checkout. The repository ignore list is
 
 For a suspected vulnerability, use a private reporting channel provided by the repository owner when available. Do not post sensitive details publicly.
 
-## Optional Linux operations
-The ops installer installs commands capable of stopping jobs and moving or deleting data.
+## Operations commands
+The installer installs commands capable of stopping jobs and moving or deleting data.
 Use one dedicated account per checkout. Treat its executable files and configuration as trusted code.
 Never grant passwordless administrative rights to user-writable scripts. The native stop uses
 interactive local HTTP authentication with listener and connected socket checks. Use only a

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/YSocialTwin/YSocial"><b>YSocial</b></a> &nbsp;·&nbsp;
-  <a href="ops/README.md">Linux operations</a> &nbsp;·&nbsp;
+  <a href="ops/README.md">Operations</a> &nbsp;·&nbsp;
   <a href="#documentation">Documentation</a> &nbsp;·&nbsp;
   <a href="https://y-not.social/">Website</a>
 </p>
@@ -25,7 +25,7 @@ YSocial is a digital twin of an online social media platform whose agents are dr
 
 It runs outside the YSocial checkout, opens the dashboard database read-only and stores its own observations separately. It is not a plugin: you install it on its own, not from the *Plugins* page of the admin panel.
 
-The repository also ships optional [Linux operations](ops/README.md) scripts (start, stop, restart, archive). Unlike the monitor, **they can stop jobs and move or delete data**, and are installed separately.
+The repository also ships [operations commands](ops/README.md) for Linux and macOS (start, stop, restart, archive), installed together with the monitor. Unlike the monitor, **they can stop jobs and move or delete data**.
 
 ## Features
 
@@ -37,12 +37,14 @@ The repository also ships optional [Linux operations](ops/README.md) scripts (st
 - Named profiles, one per database
 - English (default) or Italian interface
 - No server and no listening socket
+- Operations commands for a dedicated YSocial checkout: start, status, stop, restart, and a verified experiment archive
 
 ## Requirements
 
-- Linux, macOS or Linux under WSL (Linux has the most complete probes)
+- Linux, macOS or Linux under WSL (Linux has the most complete monitor probes)
 - Python 3.11 or newer; [psutil](https://pypi.org/project/psutil/) and [Textual](https://textual.textualize.io/) are installed as dependencies
 - Read access to a YSocial **SQLite** dashboard database (PostgreSQL and native Windows are not supported)
+- For the operations commands: GNU Screen and `lsof` (both included in macOS; `apt install screen lsof` on Ubuntu)
 - A UTF-8 terminal, preferably 120 columns by 32 rows or larger
 
 ## Installation
@@ -50,24 +52,18 @@ The repository also ships optional [Linux operations](ops/README.md) scripts (st
 ```bash
 git clone https://github.com/YSocialTwin/ysocial_monitor.git
 cd ysocial_monitor
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install .
+bash install.sh
 ```
 
-The monitor's environment can differ from YSocial's. `pipx install .` works too, as do uv:
+Open a new terminal afterwards. The installer works on Linux and macOS, without administrator rights:
 
-```bash
-uv venv .venv
-uv pip install --python .venv/bin/python .
-```
+- `ysocial-monitor`, in its own environment under `~/.local/share/ysocial-monitor`
+- the 14 operations commands in `~/.local/bin`: `ysocial`, `ysocial-start`, `ysocial-status`, `ysocial-stop`, `ysocial-restart`, `ysocial-storage`, `ysocial-preview`, `ysocial-archive-preview`, `ysocial-archive`, `ysocial-restore`, `ysocial-cleanup`, `ysocial-verify`, `ysocial-online`, `ysocial-archive-log`
+- `PATH` and aliases, added once to `~/.zshrc` (zsh) or `~/.bashrc` (bash; on macOS also `~/.bash_profile`)
 
-and micromamba:
+Options: `--monitor-only`, `--no-shell` (leave shell files alone), `--side-by-side` (keep older launchers). `YSOCIAL_PYTHON` selects the interpreter. Installing does not start, schedule or archive anything; review the [operations profile](ops/README.md) before using the commands.
 
-```bash
-micromamba create -y -n ysocial-monitor -c conda-forge python=3.12 pip
-micromamba run -n ysocial-monitor python -m pip install .
-```
+For the monitor alone you can also use `pipx install .`, `uv pip install .` or `python -m pip install .` in an environment of your choice.
 
 ## Usage
 
@@ -129,17 +125,18 @@ Paths must be absolute or start with `~/`. Restart the collector and the UI afte
 
 ```
 src/ysocial_monitor/   the dashboard package
-ops/                   optional Linux operations scripts and their tests
+ops/                   operations commands (Linux, macOS) and their tests
 examples/              profile and systemd service templates
 tests/                 smoke test on a synthetic database
 scripts/               banner generator
+install.sh             installs monitor, commands and aliases
 docs/                  dashboard reference and banner
 ```
 
 ## Documentation
 
 - [Dashboard reference](docs/dashboard.md): keys, exports, interpretation, background service
-- [Linux operations](ops/README.md): installation, configuration and command reference
+- [Operations](ops/README.md): installation, configuration and command reference
 - [Security and privacy](SECURITY.md): read it before sharing logs, screenshots or exports
 - [Changelog](CHANGELOG.md)
 - [YSocial documentation](https://ysocialtwin.github.io/)
@@ -151,7 +148,7 @@ python -m pip install -e .
 python tests/smoke.py        # add --ui to drive the Textual interface
 ```
 
-On Linux, the operations scripts have their own tests; run them as an unprivileged user (`screen` and `lsof` installed):
+The operations scripts have their own tests; run them as an unprivileged user (`screen` and `lsof` installed, `psutil` too on macOS):
 
 ```bash
 python ops/test_control.py
@@ -159,7 +156,7 @@ python ops/test_runtime.py
 python ops/test_online.py
 ```
 
-All tests use temporary synthetic data and never touch a real installation. GitHub Actions runs them on each push.
+These tests use temporary synthetic data. `ops/test_online.py` needs a second filesystem (`/dev/shm` on Linux; set `YSOCIAL_TEST_VOLUME` on macOS). `ops/test_e2e.py` installs into the real `HOME` and is meant for throwaway CI accounts only. GitHub Actions runs everything on Linux and macOS.
 
 ## Contributing
 
