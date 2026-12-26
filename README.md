@@ -58,14 +58,16 @@ bash install.sh
 Open a new terminal afterwards. The installer works on Linux and macOS, without administrator rights:
 
 - `ysocial-monitor`, in its own environment under `~/.local/share/ysocial-monitor`
-- the 14 operations commands in `~/.local/bin`: `ysocial`, `ysocial-start`, `ysocial-status`, `ysocial-stop`, `ysocial-restart`, `ysocial-storage`, `ysocial-preview`, `ysocial-archive-preview`, `ysocial-archive`, `ysocial-restore`, `ysocial-cleanup`, `ysocial-verify`, `ysocial-online`, `ysocial-archive-log`
+- the 14 [operations commands](#operations-commands) (`ysocial-start`, `ysocial-stop`, `ysocial-archive`, …) in `~/.local/bin`
 - `PATH` and aliases, added once to `~/.zshrc` (zsh) or `~/.bashrc` (bash; on macOS also `~/.bash_profile`)
 
-Options: `--monitor-only`, `--no-shell` (leave shell files alone), `--side-by-side` (keep older launchers). `YSOCIAL_PYTHON` selects the interpreter. Installing does not start, schedule or archive anything; review the [operations profile](ops/README.md) before using the commands.
+This is the complete suite: nothing else needs to be installed for the commands. Options: `--monitor-only` (skip the operations commands), `--no-shell` (leave shell files alone), `--side-by-side` (keep older launchers). `YSOCIAL_PYTHON` selects the interpreter. Installing does not start, schedule or archive anything; review the [operations profile](ops/README.md) before using the commands.
 
-For the monitor alone you can also use `pipx install .`, `uv pip install .` or `python -m pip install .` in an environment of your choice.
+`pipx install .`, `uv pip install .` and `python -m pip install .` install **only** `ysocial-monitor`, without the operations commands.
 
 ## Usage
+
+### Monitor
 
 ```bash
 ysocial-monitor init --database /absolute/path/to/YSocial/y_web/db/dashboard.db
@@ -92,6 +94,33 @@ For a remote machine, install and run the tool on the host that holds the databa
 ```bash
 ssh -t research-host 'ysocial-monitor --profile study attach'
 ```
+
+### Operations commands
+
+Installed by `bash install.sh`. They manage a local YSocial source checkout through `~/.config/ysocial-ops/control.toml`: set it up first with the [operations guide](ops/README.md). **Some of them stop jobs and move or delete data**; read [SECURITY.md](SECURITY.md).
+
+**Platform**
+
+| Command | What it does |
+| --- | --- |
+| `ysocial`, `ysocial-start` | Start YSocial in a detached GNU Screen session (`--check` only verifies the runtime) |
+| `ysocial-status` | Show scheduler, jobs, listening port and Ray processes; changes nothing |
+| `ysocial-stop` | Back up the dashboard database, then stop the scheduled group (after you type `STOP`), the application and its Ray processes |
+| `ysocial-restart` | Stop, then start again only if the stop succeeded |
+
+**Archive** (optional, needs a separate archive volume)
+
+| Command | What it does |
+| --- | --- |
+| `ysocial-storage`, `ysocial-preview`, `ysocial-archive-preview` | Three names for the same read-only preview of what can be archived |
+| `ysocial-archive [ID] --apply` | Move completed experiments to the archive, leaving a link; the local original is retained |
+| `ysocial-verify [ID]` | Run a SQLite integrity check on an archived experiment |
+| `ysocial-cleanup [ID] --apply` | **Delete** retained originals after the grace period and a new check |
+| `ysocial-restore ID --apply` | Bring an experiment back to local storage (run cleanup first) |
+| `ysocial-online` | Entry point for the actions above; `cycle --apply` archives and cleans up, as the optional timer does |
+| `ysocial-archive-log` | Show the last 50 lines of the timer log |
+
+Without `--apply`, archive, cleanup and restore move and delete nothing. Without an ID, archive and cleanup act on every eligible experiment.
 
 ## Configuration
 
