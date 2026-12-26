@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.4.0
+
+### Added
+- API: each experiment carries `platform_type` and `simulator_type`; the status carries `web_url`, so clients can show the platform and link to YSocial.
+
 ## 4.3.0
 
 ### Fixed

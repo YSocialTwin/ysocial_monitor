@@ -156,7 +156,7 @@ def login(state, email, password, device, days):
 
 EXPERIMENT = ("id", "name", "group", "schedule", "cat", "health", "model", "frac", "source", "rounds", "target",
               "speed", "rate", "eta", "wait", "age", "idle", "start", "restarts", "restarts_hour", "last_restart",
-              "storage", "bytes", "live")
+              "storage", "bytes", "live", "platform_type", "simulator_type")
 
 
 def experiment(e, full=False):
@@ -212,6 +212,7 @@ def status(snap, name, allowed=None, account=None):
         api=API, version=__version__, host=name, timestamp=snap["t"], age=max(0, time.time() - snap["t"]),
         interval=E.PERIOD,
         user=dict(name=account["username"], role=account["role"]) if account else None,
+        web_url=E.CFG["web_url"] or None,
         counts=dict(Counter(e["cat"] for e in rows)),
         scheduler=scheduler,
         machine=dict(cpu=r["cpu"], ram=r["ram"], disk=r["local"], shm=r["shm"], archive=r["hdd"],

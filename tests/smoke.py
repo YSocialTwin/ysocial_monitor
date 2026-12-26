@@ -42,6 +42,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(a['clients'])==2 and a['model']=='Senza LLM' and a['frac']==.1 and b['model']=='llama3.2'
     assert [x['cat'] for x in s['rows']]==['Live','Piano','Finiti','Fermi']
     assert c['frac']==1 and not a['fail']
+    assert a['platform_type']=='' and a['simulator_type']==''
+    original=file.read_bytes()
+    d=sqlite3.connect(file)
+    d.executescript("alter table exps add column platform_type; alter table exps add column simulator_type;"
+                    "update exps set platform_type='forum', simulator_type='HPC' where idexp=1;")
+    d.close()
+    typed=E.query()[0]
+    assert (typed[0]['platform_type'],typed[0]['simulator_type'],typed[1]['platform_type'])==('forum','HPC','')
+    from ysocial_monitor import api
+    assert api.experiment(typed[0])['platform_type']=='forum'
+    file.write_bytes(original)
     app=SimpleNamespace(tab=0,searchtext='',issues=False,selected_id=None,help_open=False,grouping=2,compact=False,sortby=0,fold=set(),seen_groups=set())
     def visible():
         return [k for _,k,_ in M.view(app,s,110) if isinstance(k,int)]

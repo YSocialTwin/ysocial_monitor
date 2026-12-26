@@ -67,7 +67,7 @@ All require `Authorization: Bearer <token>`, except login.
 | --- | --- |
 | `POST /api/v1/login` | `{"email", "password", "device"}` → `{"token", "expires", "user"}` |
 | `POST /api/v1/logout` | Revokes the login token used |
-| `/api/v1/status` | Sample time and age, counts, scheduler, machine resources with one hour of history, alerts, experiment summaries |
+| `/api/v1/status` | Sample time and age, counts, scheduler, machine resources with one hour of history, alerts, experiment summaries (with `platform_type` and `simulator_type`), and the configured `web_url` |
 | `/api/v1/experiments/<id>` | One experiment, with statistics, trend and clients |
 
 Errors are `{"error": "..."}` with status 400, 401 (token or password), 403 (login off), 404, 429 (ten failed attempts in a minute from one address) or 503 (no sample yet).

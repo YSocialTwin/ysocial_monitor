@@ -125,7 +125,10 @@ def query():
         stats={}
         for r in d.execute('select exp_id,rounds,agents,posts,reactions,mentions from exp_stats order by id') if 'exp_stats' in tables else []:
             stats[r[0]]=dict(r)
-        rows=[dict(r) for r in d.execute('select idexp id,exp_name name,exp_group,db_name,exp_status,running,server_pid,llm_agents_enabled,is_remote from exps')]
+        # Older YSocial databases have neither column.
+        have={r[1] for r in d.execute('PRAGMA table_info(exps)')}
+        kind=''.join(f',{c}' for c in ('platform_type','simulator_type') if c in have)
+        rows=[dict(r) for r in d.execute(f'select idexp id,exp_name name,exp_group,db_name,exp_status,running,server_pid,llm_agents_enabled,is_remote{kind} from exps')]
         logs=[clean(r[0])+'  '+clean(r[1]) for r in d.execute('select created_at,message from experiment_schedule_logs order by id desc limit 60')] if CFG["scheduler_logs"] and "experiment_schedule_logs" in tables else []
     st['available']=scheduling
     st['on']=bool(st.get('is_running') or st.get('launch_in_progress'))
@@ -186,7 +189,8 @@ def query():
         elif cat=='Piano':
             frac=0
             source='piano'
-        e.update(name=clean(e['name'] or i),cat=cat,clients=cs,stats=s,groups=gs,group=clean(e['exp_group'] or 'Senza gruppo'),
+        e.update(platform_type=clean(e.get('platform_type') or ''),simulator_type=clean(e.get('simulator_type') or ''),
+          name=clean(e['name'] or i),cat=cat,clients=cs,stats=s,groups=gs,group=clean(e['exp_group'] or 'Senza gruppo'),
           schedule=f'#{g[1]} {g[2]}' if g else 'Fuori piano',order=g[0] if g else 10**9,
           target=target,frac=frac,source=source,rounds=rounds,model=' + '.join(model) or ('Senza LLM' if e['llm_agents_enabled']==0 else '—'),
           live=len(live),dead='assente' in active_pids,fail=failed,
