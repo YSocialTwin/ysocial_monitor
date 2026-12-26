@@ -30,3 +30,9 @@ api_tls_key = ""
 # Sign-in with YSocial accounts (needs HTTPS)
 api_login = false
 api_token_days = 90
+
+# Statistics through the SimulationShelf plugin (ysocial-stats and the API).
+# Empty: found in external/SimulationShelf of YSocial and with the Python of the running YSocial.
+stats_plugin = ""
+stats_python = ""
+stats_compute = false   # true: the app may ask for their computation

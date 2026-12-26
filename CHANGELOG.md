@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.5.0
+
+### Added
+- `ysocial-stats check|show|compute`: the statistics of an experiment (overview, network, visibility), computed by the [SimulationShelf](https://github.com/YSocialTwin/SimulationShelf) plugin installed in YSocial and kept in the store the plugin itself reads.
+- API: `GET /api/v1/experiments/<id>/stats` returns them as sections of figures, charts and comments in English or Italian; `POST` asks for their computation, one at a time, only with `stats_compute = true`.
+- Status carries `stats` and `stats_compute`. New profile options: `stats_plugin`, `stats_python`, `stats_compute`.
+
 ## 4.4.1
 
 ### Fixed

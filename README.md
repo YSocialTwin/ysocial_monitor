@@ -35,6 +35,7 @@ The repository also ships [operations commands](ops/README.md) for Linux and mac
 - Machine resources, with optional GPU, Ray, process and Ollama probes
 - Text, JSON and CSV snapshots for scripts; JSON and CSV leave out names, paths, models, PIDs and logs
 - Named profiles, one per database
+- Statistics of each experiment (overview, network, visibility) through the SimulationShelf plugin: [`ysocial-stats`](#statistics)
 - English (default) or Italian interface
 - No listening socket unless you start the optional read-only [remote API](docs/api.md), used by the [Android app](https://github.com/YSocialTwin/ysocial_monitor_app)
 - Operations commands for a dedicated YSocial checkout: start, status, stop, restart, and a verified experiment archive
@@ -57,7 +58,7 @@ bash install.sh
 
 Open a new terminal afterwards. The installer works on Linux and macOS, without administrator rights:
 
-- `ysocial-monitor`, in its own environment under `~/.local/share/ysocial-monitor`
+- `ysocial-monitor` and `ysocial-stats`, in their own environment under `~/.local/share/ysocial-monitor`
 - the 14 [operations commands](#operations-commands) (`ysocial-start`, `ysocial-stop`, `ysocial-archive`, …) in `~/.local/bin`
 - `PATH` and aliases, added once to `~/.zshrc` (zsh) or `~/.bashrc` (bash; on macOS also `~/.bash_profile`)
 
@@ -107,6 +108,18 @@ For a remote machine, install and run the tool on the host that holds the databa
 ```bash
 ssh -t research-host 'ysocial-monitor --profile study attach'
 ```
+
+### Statistics
+
+With the [SimulationShelf](https://github.com/YSocialTwin/SimulationShelf) plugin installed in YSocial:
+
+```bash
+ysocial-stats --profile study check        # plugin and Python in use
+ysocial-stats --profile study show 7       # what has been computed for experiment 7
+ysocial-stats --profile study compute 7    # compute what is missing or outdated
+```
+
+`show` accepts `--lang en|it` and `--json`; `compute` accepts `--force`. Results go to the plugin's own store, so YSocial shows them too. The [remote API](docs/api.md#statistics) publishes them to the Android app.
 
 ### Operations commands
 
@@ -162,6 +175,7 @@ Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honored. All options, with t
 | `disk_warning_gib` | Low disk space alert |
 | `storage_minutes` | How often experiment sizes are measured, on a separate thread |
 | `restart_alert` | Alert after this many restarts of one run within an hour |
+| `stats_plugin`, `stats_python`, `stats_compute` | [Statistics](docs/api.md#statistics): where the plugin and its Python are, and whether the app may ask for computation |
 | `web_url`, `web_timeout` | Optional check that a YSocial page answers, e.g. `"http://127.0.0.1:8080/"`; off by default |
 | `api_host`, `api_port`, `api_tls_cert`, `api_tls_key` | Address and optional TLS of the [remote API](docs/api.md) |
 | `api_login`, `api_token_days` | [Sign-in with YSocial accounts](docs/api.md#password-login), HTTPS only; off by default |
@@ -196,6 +210,7 @@ docs/                  dashboard reference and banner
 ```bash
 python -m pip install -e .
 python tests/smoke.py        # add --ui to drive the Textual interface
+python tests/stats_smoke.py  # statistics, against a stand-in for the plugin
 ```
 
 The operations scripts have their own tests; run them as an unprivileged user (`screen` and `lsof` installed, `psutil` too on macOS):
