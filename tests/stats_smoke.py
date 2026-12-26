@@ -1,0 +1,229 @@
+"""ysocial-stats and its API, against a stand-in for the SimulationShelf plugin. Synthetic data only.
+
+Set SIMSHELF_PLUGIN (and run with a Python that has networkx and flask) to try the real plugin too.
+"""
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import time
+from pathlib import Path
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from ysocial_monitor import api, engine as E, report, settings, stats
+
+STUB = {
+    "__init__.py": "__version__ = '0-stub'\n",
+    "config.py": """
+import os
+from pathlib import Path
+_home = None
+def set_home(path):
+    global _home
+    _home = path
+def base_home():
+    return Path(os.environ['SIMSHELF_HOME'])
+def home_dir():
+    path = _home or base_home()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+""",
+    "core/__init__.py": "",
+    "core/index.py": """
+def simulation_id(path):
+    return path.name
+def _signature(folder, record):
+    return str(sorted((p.name, p.stat().st_size) for p in folder.iterdir()))
+""",
+    "core/classify.py": """
+class Found:
+    def __init__(self, folder):
+        self.family = 'microblogging'
+        self.database = folder / 'database_server.db'
+def classify(folder):
+    return Found(folder)
+""",
+    "core/dashboard.py": "def dashboard_records(path):\n    return {}\n",
+    "core/compare.py": """
+def measured(folder):
+    return ({'agents': 3, 'days': 2, 'rounds': 48, 'metrics': {'posts': 1234}}, {'toxicity': 0.25})
+""",
+    "metrics/__init__.py": "",
+    "metrics/network.py": "def kinds(family):\n    return ('follow',)\n",
+    "metrics/store.py": """
+import json
+from ..config import home_dir
+def _file(row, what, kind):
+    return home_dir() / f"{row['id']}-{what}-{kind}.json"
+def find(rows, what, kind=''):
+    out = []
+    for row in rows:
+        try:
+            kept = json.loads(_file(row, what, kind).read_text())
+            out.append({'computed': 100.0, 'stale': kept['signature'] != row['signature']})
+        except OSError:
+            out.append(None)
+    return out
+def get(row, what, kind=''):
+    return json.loads(_file(row, what, kind).read_text())['value']
+def put(row, value, what, kind=''):
+    _file(row, what, kind).write_text(json.dumps({'signature': row['signature'], 'value': value}))
+""",
+    "metrics/cache.py": """
+from . import store
+def compute(row, what, kind, granularity, progress):
+    progress(1, 2)
+    print('noise from a library')
+    if what == 'network':
+        value = {'points': [
+            {'x': d, 'users': 40, 'active': 30 + d, 'edges': 10 * d, 'density': .01 * d, 'modularity': .5,
+             'triangles': d, 'transitivity': .1, 'reciprocity': None, 'avg_degree': d / 2, 'components': 2,
+             'largest_share': .9, 'isolates': 1, 'degrees': [[0, 1], [1, 20], [4, 19]],
+             'fits': {'total': {'model': 'power_law', 'ks': .03, 'params': {}, 'curve': [[1, 1.0], [4, .5]]}}}
+            for d in range(1, 301)]}
+    else:
+        value = {'points': [{'x': 1, 'served': 5, 'contents': 3, 'authors': 2, 'gini': .2, 'top10_share': .5,
+                             'recsys:Random': 100.0, 'recsys_requests': 5}]}
+    store.put(row, value, what, kind)
+    return True
+""",
+}
+
+
+def stub(folder):
+    for name, text in STUB.items():
+        path = folder / "simshelf" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return folder
+
+
+def call(server, path, token, body=None, expect=200):
+    data = None if body is None else json.dumps(body).encode()
+    request = Request(f"http://127.0.0.1:{server.server_port}{path}", data=data,
+                      headers={"Authorization": "Bearer " + token}, method="GET" if body is None else "POST")
+    try:
+        with urlopen(request, timeout=60) as answer:
+            status, payload = answer.status, json.load(answer)
+    except HTTPError as error:
+        status, payload = error.code, json.load(error)
+    assert status == expect, (path, status, payload)
+    return payload
+
+
+def charts(data):
+    return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == "chart"]
+
+
+def main():
+    assert report.number(1234567, "it") == "1.234.567" and report.number(0.25, "en") == "0.25"
+    assert report.number(None) == "–" and report.thin(range(1000), 120)[-1] == 999
+    assert len(report.thin(range(1000), 120)) == 120
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp).resolve()
+        os.environ["SIMSHELF_HOME"] = str(tmp / "shelf")
+        web = tmp / "demo/y_web"
+        (web / "db").mkdir(parents=True)
+        folder = web / "experiments/abc"
+        folder.mkdir(parents=True)
+        (folder / "database_server.db").write_bytes(b"x")
+        database = web / "db/dashboard.db"
+        d = sqlite3.connect(database)
+        d.executescript("create table exps(idexp, db_name);"
+                        "insert into exps values(1,'experiments/abc/database_server.db'),(2,'experiments/gone/x.db'),"
+                        "(3,'experiments/../x.db');")
+        d.commit()
+        d.close()
+        base = dict(database=str(database), experiments=str(web / "experiments"), stats_python=sys.executable)
+
+        def configure(**more):
+            E.configure(settings.DEFAULTS | base | more, tmp / "state")
+
+        configure(stats_plugin=str(tmp / "nowhere"))
+        try:
+            stats.read(1)
+        except stats.Unavailable as error:
+            assert error.code == "no_plugin"
+        else:
+            raise AssertionError("a missing plugin must be said")
+
+        configure(stats_plugin=str(stub(tmp / "plugin")))
+        assert stats.runtime()[1]["version"] == "0-stub"
+        for experiment, code in ((9, "no_experiment"), (2, "no_folder"), (3, "no_folder")):
+            try:
+                stats.read(experiment)
+            except stats.Unavailable as error:
+                assert error.code == code, (experiment, error.code)
+            else:
+                raise AssertionError(experiment)
+
+        before = stats.read(1, "it")
+        assert before["status"]["computed"] is None and len(before["status"]["missing"]) == 2
+        assert [s["key"] for s in before["sections"]] == ["overview"]
+        assert before["sections"][0]["title"] == "Panoramica"
+
+        seen = []
+        assert stats.compute(1, progress=seen.append) == []
+        assert seen == sorted(seen) and seen[-1] > 0.5
+        after = stats.read(1, "en")
+        assert after["status"] == dict(computed=100.0, stale=False, missing=[])
+        assert [s["key"] for s in after["sections"]] == ["overview", "network", "visibility"]
+        assert max(len(c["series"][0]["x"]) for c in charts(after)) == report.LINE_POINTS
+        degree = next(c for c in charts(after) if c["title"] == "Total degree")
+        assert degree["log_x"] and degree["comment"].startswith("Best fit: Power law (good agreement")
+        assert not any(c["title"] == "Reciprocity" for c in charts(after))     # nothing recorded, no chart
+        json.dumps(after, allow_nan=False)
+        (folder / "new-round").write_bytes(b"1")
+        assert stats.read(1)["status"]["stale"]
+        assert stats.compute(1) == [] and not stats.read(1)["status"]["stale"]
+
+        lines = []
+        stats.show(after, lines.append)
+        assert any("== Network ==" in line for line in lines)
+
+        # The API: visibility as for the experiments, computing only when the profile allows it.
+        rows = [dict(id=1), dict(id=2)]
+        E.read = lambda: dict(rows=rows, t=time.time())
+        state = tmp / "state"
+        state.mkdir(exist_ok=True)
+        token = "t" * 40
+        api.save_tokens(state, {"phone": dict(hash=api.digest(token), created=0)})
+        server = api.Server("127.0.0.1", 0, state, name="demo")
+        server.RequestHandlerClass.log_message = lambda *args: None
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            answer = call(server, "/api/v1/experiments/1/stats?lang=it", token)
+            assert answer["available"] and not answer["can_compute"] and answer["sections"]
+            assert answer["lang"] == "it" and answer["job"] is None
+            call(server, "/api/v1/experiments/1/stats", "wrong" * 8, expect=401)
+            call(server, "/api/v1/experiments/7/stats", token, expect=404)
+            call(server, "/api/v1/experiments/1/stats", token, {}, expect=403)
+            assert call(server, "/api/v1/experiments/2/stats", token)["reason"] == "no_folder"
+
+            configure(stats_plugin=str(tmp / "plugin"), stats_compute=True)
+            call(server, "/api/v1/experiments/7/stats", token, {}, expect=404)
+            (folder / "another-round").write_bytes(b"12")
+            job = call(server, "/api/v1/experiments/1/stats", token, {}, expect=202)["job"]
+            assert job["state"] in ("queued", "running")
+            for _ in range(200):
+                answer = call(server, "/api/v1/experiments/1/stats", token)
+                if answer["job"]["state"] == "done":
+                    break
+                time.sleep(0.1)
+            assert answer["job"]["state"] == "done" and answer["can_compute"] and not answer["status"]["stale"]
+        finally:
+            server.shutdown()
+
+        real = os.environ.get("SIMSHELF_PLUGIN")
+        if real:
+            configure(stats_plugin=real)
+            (folder / "database_server.db").unlink()
+            assert stats.runtime()[1]["ok"]
+    print("stats ok")
+
+
+if __name__ == "__main__":
+    main()

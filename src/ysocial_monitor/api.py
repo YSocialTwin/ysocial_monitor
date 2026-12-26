@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, accounts, engine as E
+from . import __version__, stats, accounts, engine as E
 
 API = 1
 # Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
@@ -216,6 +216,7 @@ def status(snap, name, allowed=None, account=None):
         interval=E.PERIOD,
         user=dict(name=account["username"], role=account["role"]) if account else None,
         web_url=E.CFG["web_url"] or None,
+        stats=available(), stats_compute=bool(E.CFG["stats_compute"]),
         counts=dict(Counter(e["cat"] for e in rows)),
         scheduler=scheduler,
         machine=dict(cpu=r["cpu"], ram=r["ram"], disk=r["local"], shm=r["shm"], archive=r["hdd"],
@@ -225,6 +226,81 @@ def status(snap, name, allowed=None, account=None):
         alerts=found,
         experiments=[experiment(e) for e in rows],
     )
+
+
+# ---- statistics (SimulationShelf) ----
+
+MAX_JOBS = 5
+_available = dict(value=False, checked=None)
+_probing = threading.Lock()
+
+
+def probe():
+    try:
+        stats.runtime()
+        _available["value"] = True
+    except Exception as exc:     # not installed, or a Python that cannot load it
+        print("ysocial-monitor api: statistics off:", E.clean(exc), file=sys.stderr)
+        _available["value"] = False
+
+
+def available():
+    """Whether statistics can be served, looked up again every ten minutes without delaying anybody."""
+    now = time.monotonic()
+    with _probing:
+        if _available["checked"] is None or now - _available["checked"] > 600:
+            _available["checked"] = now
+            threading.Thread(target=probe, daemon=True).start()
+    return _available["value"]
+
+
+class Jobs:
+    """Computations asked through the API: one at a time, so that simulations keep the machine."""
+
+    def __init__(self):
+        self.guard = threading.Lock()
+        self.jobs = {}
+        self.queue = []
+        self.worker = None
+
+    def state(self, experiment):
+        with self.guard:
+            job = self.jobs.get(experiment)
+            return dict(job) if job else None
+
+    def submit(self, experiment, force=False):
+        """The job of this experiment, new unless one is on its way; None when too many are waiting."""
+        with self.guard:
+            job = self.jobs.get(experiment)
+            if job and job["state"] in ("queued", "running"):
+                return dict(job)
+            if len(self.queue) >= MAX_JOBS:
+                return None
+            job = self.jobs[experiment] = dict(state="queued", progress=0.0, failed=[], error=None)
+            self.queue.append((experiment, force))
+            if not self.worker:
+                self.worker = threading.Thread(target=self.work, daemon=True)
+                self.worker.start()
+            return dict(job)
+
+    def update(self, experiment, **values):
+        with self.guard:
+            self.jobs[experiment].update(values)
+
+    def work(self):
+        while True:
+            with self.guard:
+                if not self.queue:
+                    self.worker = None
+                    return
+                experiment, force = self.queue.pop(0)
+            self.update(experiment, state="running")
+            try:
+                failed = stats.compute(experiment, force, lambda v: self.update(experiment, progress=v))
+                self.update(experiment, state="done", progress=1.0, failed=failed)
+            except Exception as exc:
+                print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+                self.update(experiment, state="failed", error=getattr(exc, "code", "plugin_error"))
 
 
 # ---- server ----
@@ -247,6 +323,8 @@ class Server(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.failures = {}
         self.guard = threading.Lock()
+        self.jobs = Jobs()
+        self.reading = threading.BoundedSemaphore(2)     # each read is a process of its own
         super().__init__((host, port), Handler)
 
     def process_request(self, request, client):
@@ -325,11 +403,47 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(401, dict(error="unauthorised"))
         return found
 
+    def visible(self, experiment, allowed):
+        """Whether this caller may see the experiment; answers itself when not."""
+        try:
+            snap = E.read()
+        except Exception as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            self.reply(503, dict(error="no sample available: is the collector running?"))
+            return False
+        if any(e["id"] == experiment and (allowed is None or experiment in allowed) for e in snap["rows"]):
+            return True
+        self.reply(404, dict(error="not found"))
+        return False
+
+    def statistics(self, experiment, language):
+        answer = dict(api=API, available=True, reason=None, can_compute=bool(E.CFG["stats_compute"]),
+                      job=self.server.jobs.state(experiment), lang=language, sections=[],
+                      status=dict(computed=None, stale=False, missing=[]))
+        if not self.server.reading.acquire(timeout=30):
+            return self.reply(429, dict(error="busy"))
+        try:
+            answer |= stats.read(experiment, language)
+        except stats.Unavailable as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            answer |= dict(available=False, reason=exc.code, can_compute=False)
+        except Exception as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            answer |= dict(available=False, reason="plugin_error", can_compute=False)
+        finally:
+            self.server.reading.release()
+        return self.reply(200, answer)
+
     def do_GET(self):
         found = self.caller()
         if not found:
             return
         _, allowed, account = found
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats(?:\?lang=(en|it))?", self.path)
+        if wanted:
+            if self.visible(int(wanted[1]), allowed):
+                self.statistics(int(wanted[1]), wanted[2] or E.CFG["language"])
+            return
         match = re.fullmatch(r"/api/v1/(status|experiments/(\d{1,18}))", self.path)
         if not match:
             return self.reply(404, dict(error="not found"))
@@ -345,7 +459,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, dict(api=API, timestamp=snap["t"], experiment=experiment(e, full=True)))
         return self.reply(404, dict(error="not found"))
 
+    def request_statistics(self, experiment):
+        found = self.caller()
+        if not found:
+            return
+        if not E.CFG["stats_compute"]:
+            return self.reply(403, dict(error="computing on request is disabled (stats_compute)"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= MAX_BODY:
+                raise ValueError
+            body = json.loads(self.rfile.read(length) or b"{}")
+            force = body.get("force") is True
+        except (ValueError, AttributeError):
+            return self.reply(400, dict(error="bad request"))
+        if not self.visible(experiment, found[1]):
+            return
+        job = self.server.jobs.submit(experiment, force)
+        if job is None:
+            return self.reply(429, dict(error="too many computations waiting"))
+        print(f"ysocial-monitor api: statistics of experiment {experiment} asked by {E.clean(found[0])}", flush=True)
+        return self.reply(202, dict(api=API, job=job))
+
     def do_POST(self):
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats", self.path)
+        if wanted:
+            return self.request_statistics(int(wanted[1]))
         if self.path == "/api/v1/logout":
             found = self.caller()
             if not found:
@@ -400,6 +539,7 @@ def tls_context(cert, key):
 
 
 def serve(state, profile, host, port, cert="", key="", allow_login=False, token_days=90):
+    available()     # look for SimulationShelf before the first request
     context, fingerprint = tls_context(cert and str(E.absolute(cert)), key and str(E.absolute(key)))
     if not load_tokens(state) and not allow_login:
         print("No token yet: create one with 'ysocial-monitor token add NAME'", file=sys.stderr)
