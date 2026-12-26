@@ -30,6 +30,9 @@ IT = {
     "Do the accounts users follow look more visible than they are?":
         "Gli account seguiti risultano più visibili di chi li segue?",
     "Do the same users stay advantaged?": "Restano avvantaggiati gli stessi utenti?",
+    "How does each user compare with the accounts they follow?":
+        "Come si confronta ogni utente con gli account che segue?",
+    "User groups": "Gruppi di utenti",
     # how to read
     "Totals of the whole run, as recorded in its database.":
         "Totali dell'intera esecuzione, come registrati nel suo database.",
@@ -84,7 +87,7 @@ IT = {
     "Recommendations per content": "Raccomandazioni per contenuto",
     "Recommendations per creator": "Raccomandazioni per autore", "Times recommended": "Volte raccomandato",
     "Probability": "Probabilità",
-    "Recommendation share per creator": "Quota di raccomandazioni per autore",
+    "Recommendation share per creator (%)": "Quota di raccomandazioni per autore (%)",
     "Unique reach (% of users)": "Utenti unici raggiunti (%)",
     "Creators by number of neighbours (20 groups)": "Autori per numero di vicini (20 gruppi)",
     "Median number of neighbours": "Numero mediano di vicini",
@@ -135,6 +138,11 @@ IT = {
     "Nothing recommended yet.": "Nessun contenuto raccomandato finora.",
     "The indices of visibility could not be computed.": "Non è stato possibile calcolare gli indici di visibilità.",
 }
+
+# Names the database totals come with, and the English words for them.
+EN = {"posts": "Posts", "comments": "Comments", "reactions": "Reactions", "follows": "Follows",
+      "mentions": "Mentions", "hashtags": "Hashtags", "toxicity": "Mean toxicity", "sentiment": "Mean sentiment",
+      "thread_depth": "Mean thread depth", "like_rate": "Like rate"}
 
 MODELS = {"poisson": "Poisson", "geometric": "Geometric", "negative_binomial": "Negative binomial",
           "log_normal": "Log-normal", "weibull": "Stretched exponential (Weibull)", "power_law": "Power law",
@@ -202,7 +210,7 @@ class Build:
         self.language = "it" if language == "it" else "en"
 
     def t(self, text, **values):
-        out = IT.get(text, text) if self.language == "it" else text
+        out = IT.get(text, text) if self.language == "it" else EN.get(text, text)
         return out.format(**values) if values else out
 
     def n(self, value, digits=None):
@@ -260,12 +268,14 @@ class Build:
                   self.figures([(key, value, 3) for key, value in (ratios or {}).items()])]
         return self.section("overview", "Overview", [("all", "", blocks)])
 
+    def model_name(self, key):
+        name = MODELS.get(key, key)
+        return MODELS_IT.get(name, name) if self.language == "it" else name
+
     def fit_comment(self, fit):
         if not fit:
             return self.t("Too few data for a fit (at least 30 users with links and 3 different degrees).")
-        model = MODELS.get(fit["model"], fit["model"])
-        if self.language == "it":
-            model = MODELS_IT.get(model, model)
+        model = self.model_name(fit["model"])
         quality = "good" if fit["ks"] < 0.05 else "fair" if fit["ks"] < 0.1 else "poor"
         meaning = SHAPES.get(fit["model"], "")
         if fit["model"] == "weibull" and fit.get("params", {}).get("β", 0) >= 1:
@@ -284,7 +294,7 @@ class Build:
         fit = (point.get("fits") or {}).get(direction)
         if fit and curve:
             floor = curve[-1][1] / 3  # not to stretch the axis far below the data
-            series.append((MODELS.get(fit["model"], fit["model"]), [(x, y) for x, y in fit["curve"] if y >= floor],
+            series.append((self.model_name(fit["model"]), [(x, y) for x, y in fit["curve"] if y >= floor],
                            "line"))
         return self.chart(self.t(title), series, kind="scatter", x_label="Degree", y_label="Share of users",
                           log_x=True, log_y=True, comment=self.fit_comment(fit))
@@ -414,7 +424,7 @@ class Build:
             low, high = groups[0], groups[-1]
             comment = self.t("Creators in the group with most neighbours get {r} times the recommendation share of "
                              "those with fewest, and reach {a}% of users against {b}%.",
-                             r=self.n(high["share"] / low["share"], 2) if low["share"] else "–",
+                             r=self.n(high["share"] / low["share"], 1) if low["share"] else "–",
                              a=self.n(high["reach"], 1), b=self.n(low["reach"], 1))
         xs = "Creators by number of neighbours (20 groups)"
         return [
@@ -424,8 +434,9 @@ class Build:
             self.figures([("Median number of neighbours", t.get("median_degree"), 1),
                           ("Reciprocity", t.get("reciprocity"), 3)]),
             dict(type="note", text=comment) if comment else None,
-            self.chart(self.t("Recommendation share per creator"),
-                       [(self.t("Creators"), [(g["x"], g["share"]) for g in groups], "line")], x_label=xs),
+            self.chart(self.t("Recommendation share per creator (%)"),
+                       [(self.t("Creators"), [(g["x"], None if g["share"] is None else 100 * g["share"]) for g in groups],
+                         "line")], x_label=xs),
             self.chart(self.t("Unique reach (% of users)"),
                        [(self.t("Creators"), [(g["x"], g["reach"]) for g in groups], "line")], x_label=xs),
         ]
@@ -463,7 +474,7 @@ class Build:
         if points:
             low, high = min(min(p) for p in points), max(max(p) for p in points)
             cloud = self.chart(self.t("Own visibility against that of followed accounts"),
-                               [(self.t("Users"), points, "points"),
+                               [(self.t("User groups"), points, "points"),
                                 (self.t("Equal visibility"), [(low, low), (high, high)], "dashed")],
                                kind="scatter", x_label="Own visibility",
                                y_label="Mean visibility of followed accounts", log_x=True, log_y=True)
@@ -487,7 +498,7 @@ class Build:
             blocks.append(dict(type="note", text=self.t("Values are computed window by window of {n} days.",
                                                         n=one["window_days"])))
         if cloud:
-            blocks += [self.heading("Own visibility against that of followed accounts",
+            blocks += [self.heading("How does each user compare with the accounts they follow?",
                                     "Each point is a group of users with similar values. Above the dashed line the "
                                     "followed accounts are more visible than the user."), cloud]
         matrix = (one.get("persistence") or {}).get("matrix")
