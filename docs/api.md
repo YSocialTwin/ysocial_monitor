@@ -70,6 +70,7 @@ All require `Authorization: Bearer <token>`, except login.
 | `/api/v1/status` | Sample time and age, counts, scheduler, machine resources with one hour of history, alerts, experiment summaries (with `platform_type` and `simulator_type`), and the configured `web_url` |
 | `/api/v1/experiments/<id>` | One experiment, with statistics, trend and clients |
 | `GET /api/v1/experiments/<id>/stats?lang=en\|it` | [Statistics](#statistics) as sections, groups and blocks |
+| `GET /api/v1/stats/experiments` | Per visible experiment: `stats` (`ready`, `partial`, `stale`, `none`) and, for copies, `group` and `group_name` |
 | `POST /api/v1/experiments/<id>/stats` | `{"force": false, "null_model": false}` → asks for their computation (202) |
 
 Errors are `{"error": "..."}` with status 400, 401 (token or password), 403 (login or computation off), 404, 429 (ten failed attempts in a minute from one address, or too many statistics requests) or 503 (no sample yet).
@@ -77,6 +78,10 @@ Errors are `{"error": "..."}` with status 400, 401 (token or password), 403 (log
 Responses include experiment, group, client and model names. They leave out paths, database references, process IDs, process lists and logs. New fields may be added within `v1`; removing or changing one requires `v2`.
 
 ## Statistics
+
+### Copies of a configuration
+
+Experiments with the same configuration (server, clients, population, prompts; seed, name, port and duration do not count) are copies, as in SimulationShelf. `scope=group` on the statistics of one of them (`?lang=it&scope=group`, or `"scope": "group"` in the body of the `POST`) reads or computes all of them: values are medians with the first and third quartile (minimum and maximum below 4 copies), put together by the plugin's own functions. A figure then has a `range` and a chart series `lo` and `hi`. Only the copies the caller may see are counted.
 
 The plugin is optional. Without it the status says `"stats": false`, the app shows no statistics, computation is refused and everything else works as before.
 

@@ -286,30 +286,36 @@ class Jobs:
         self.jobs = {}
         self.queue = []
         self.worker = None
+        self.finished = lambda: None
 
-    def state(self, experiment):
+    def state(self, experiment, copies=False):
         with self.guard:
-            job = self.jobs.get(experiment)
+            job = self.jobs.get((experiment, copies))
             return dict(job) if job else None
 
-    def submit(self, experiment, force=False, null_model=False):
-        """The job of this experiment, new unless one is on its way; None when too many are waiting."""
+    def active(self):
         with self.guard:
-            job = self.jobs.get(experiment)
+            return any(job["state"] in ("queued", "running") for job in self.jobs.values())
+
+    def submit(self, experiment, force=False, null_model=False, copies=False, visible=None):
+        """The job of this experiment, new unless one is on its way; None when too many are waiting."""
+        key = (experiment, copies)
+        with self.guard:
+            job = self.jobs.get(key)
             if job and job["state"] in ("queued", "running"):
                 return dict(job)
             if len(self.queue) >= MAX_JOBS:
                 return None
-            job = self.jobs[experiment] = dict(state="queued", progress=0.0, failed=[], error=None)
-            self.queue.append((experiment, force, null_model))
+            job = self.jobs[key] = dict(state="queued", progress=0.0, failed=[], error=None)
+            self.queue.append((key, force, null_model, visible))
             if not self.worker:
                 self.worker = threading.Thread(target=self.work, daemon=True)
                 self.worker.start()
             return dict(job)
 
-    def update(self, experiment, **values):
+    def update(self, key, **values):
         with self.guard:
-            self.jobs[experiment].update(values)
+            self.jobs[key].update(values)
 
     def work(self):
         while True:
@@ -317,15 +323,17 @@ class Jobs:
                 if not self.queue:
                     self.worker = None
                     return
-                experiment, force, null_model = self.queue.pop(0)
-            self.update(experiment, state="running")
+                key, force, null_model, visible = self.queue.pop(0)
+            self.update(key, state="running")
             try:
-                failed = stats.compute(experiment, force, lambda v: self.update(experiment, progress=v),
-                                       null_model)
-                self.update(experiment, state="done", progress=1.0, failed=failed)
+                failed = stats.compute(key[0], force, lambda v: self.update(key, progress=v), null_model,
+                                       key[1], visible)
+                self.finished()
+                self.update(key, state="done", progress=1.0, failed=failed)
             except Exception as exc:
                 print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
-                self.update(experiment, state="failed", error=getattr(exc, "code", "plugin_error"))
+                self.finished()
+                self.update(key, state="failed", error=getattr(exc, "code", "plugin_error"))
 
 
 # ---- server ----
@@ -349,9 +357,14 @@ class Server(ThreadingHTTPServer):
         self.failures = {}
         self.guard = threading.Lock()
         self.jobs = Jobs()
+        self.jobs.finished = self.forget_listing
         self.reading = threading.BoundedSemaphore(2)     # each read is a process of its own
-        self.last_read = {}      # (experiment, language): what was read last
+        self.last_read = {}      # (experiment, language, copies, visible): what was read last
+        self.listed = {}         # visible experiments: (when, statistics stored and copies)
         super().__init__((host, port), Handler)
+
+    def forget_listing(self):
+        self.listed.clear()
 
     def process_request(self, request, client):
         if not self.slots.acquire(blocking=False):
@@ -429,33 +442,59 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(401, dict(error="unauthorised"))
         return found
 
-    def visible(self, experiment, allowed):
-        """Whether this caller may see the experiment; answers itself when not."""
+    def seen(self, allowed):
+        """The experiments this caller may see; None after answering that there is no sample."""
         try:
             snap = E.read()
         except Exception as exc:
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             self.reply(503, dict(error="no sample available: is the collector running?"))
-            return False
-        if any(e["id"] == experiment and (allowed is None or experiment in allowed) for e in snap["rows"]):
-            return True
-        self.reply(404, dict(error="not found"))
-        return False
+            return None
+        return frozenset(e["id"] for e in snap["rows"] if allowed is None or e["id"] in allowed)
 
-    def statistics(self, experiment, language):
+    def visible(self, experiment, allowed):
+        """The experiments this caller may see, with this one among them; answers itself when not."""
+        found = self.seen(allowed)
+        if found is not None and experiment not in found:
+            self.reply(404, dict(error="not found"))
+            return None
+        return found
+
+    def listing(self, allowed):
+        """Which experiments have statistics, and which are copies of each other."""
+        visible = self.seen(allowed)
+        if visible is None:
+            return
+        kept = self.server.listed.get(visible)
+        # Kept for a minute, and while a computation runs: each look starts a Python.
+        if kept and (time.monotonic() - kept[0] < 60 or self.server.jobs.active()):
+            return self.reply(200, dict(api=API, available=True, experiments=kept[1]))
+        if not self.server.reading.acquire(timeout=30):
+            return self.reply(429, dict(error="busy"))
+        try:
+            found = stats.listing(visible)
+        except Exception as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            return self.reply(200, dict(api=API, available=False, experiments=[]))
+        finally:
+            self.server.reading.release()
+        self.server.listed[visible] = time.monotonic(), found
+        return self.reply(200, dict(api=API, available=True, experiments=found))
+
+    def statistics(self, experiment, language, copies, visible):
         answer = dict(api=API, available=True, reason=None,
                       can_compute=bool(E.CFG["stats_compute"]) and installed(),
-                      job=self.server.jobs.state(experiment), lang=language, sections=[],
+                      job=self.server.jobs.state(experiment, copies), lang=language, sections=[],
                       status=dict(computed=None, stale=False, missing=[]))
         # While a computation runs the app asks every few seconds only to follow it: reading again would
         # start a Python each time, on a machine already busy, so the last reading is sent with the job.
-        key = (experiment, language)
+        key = (experiment, language, copies, visible if copies else None)
         if answer["job"] and answer["job"]["state"] in ("queued", "running") and key in self.server.last_read:
             return self.reply(200, answer | self.server.last_read[key])
         if not self.server.reading.acquire(timeout=30):
             return self.reply(429, dict(error="busy"))
         try:
-            read = stats.read(experiment, language)
+            read = stats.read(experiment, language, copies, visible)
             self.server.last_read[key] = read
             answer |= read
         except stats.Unavailable as exc:
@@ -473,11 +512,15 @@ class Handler(BaseHTTPRequestHandler):
         if not found:
             return
         _, allowed, account = found
-        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats(?:\?lang=(en|it))?", self.path)
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats(?:\?lang=(en|it))?(?:[?&]scope=(group))?",
+                              self.path)
         if wanted:
-            if self.visible(int(wanted[1]), allowed):
-                self.statistics(int(wanted[1]), wanted[2] or E.CFG["language"])
+            visible = self.visible(int(wanted[1]), allowed)
+            if visible is not None:
+                self.statistics(int(wanted[1]), wanted[2] or E.CFG["language"], bool(wanted[3]), visible)
             return
+        if self.path == "/api/v1/stats/experiments":
+            return self.listing(allowed)
         match = re.fullmatch(r"/api/v1/(status|experiments/(\d{1,18}))", self.path)
         if not match:
             return self.reply(404, dict(error="not found"))
@@ -505,13 +548,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             body = json.loads(self.rfile.read(length) or b"{}")
             force, null_model = body.get("force") is True, body.get("null_model") is True
+            copies = body.get("scope") == "group"
         except (ValueError, AttributeError):
             return self.reply(400, dict(error="bad request"))
-        if not self.visible(experiment, found[1]):
+        visible = self.visible(experiment, found[1])
+        if visible is None:
             return
         if not installed():
             return self.reply(404, dict(error="statistics are not available on this server"))
-        job = self.server.jobs.submit(experiment, force, null_model)
+        job = self.server.jobs.submit(experiment, force, null_model, copies, visible)
         if job is None:
             return self.reply(429, dict(error="too many computations waiting"))
         print(f"ysocial-monitor api: statistics of experiment {experiment} asked by {E.clean(found[0])}", flush=True)

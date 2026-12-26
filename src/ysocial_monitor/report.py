@@ -9,6 +9,14 @@ LINE_POINTS = 120
 SCATTER_POINTS = 200
 
 IT = {
+    "{agree} of {of} copies agree.": "Concordano {agree} copie su {of}.",
+    "Median of {n} copies, with the band from the first to the third quartile (minimum and maximum below "
+    "4 copies). Each instant uses only the copies that reached it.":
+        "Mediana di {n} copie, con la fascia dal primo al terzo quartile (minimo e massimo sotto le 4 copie). "
+        "Ogni istante usa solo le copie che lo hanno raggiunto.",
+    "Null model computed for {k} of {n} copies; the histogram is the first one's.":
+        "Modello nullo calcolato per {k} copie su {n}; l’istogramma è quello della prima.",
+    "Not yet computed for every copy.": "Non ancora calcolato per tutte le copie.",
     # sections and groups
     "Overview": "Panoramica", "Network": "Rete", "Visibility": "Visibilità", "Follow": "Follow",
     "Mentions": "Menzioni", "Matches": "Match", "What is recommended": "Cosa viene raccomandato",
@@ -292,6 +300,19 @@ def thin(items, limit):
     return [items[round(i * step)] for i in range(limit)]
 
 
+def at(row, key, scale=1, x="x"):
+    """``(x, value)``, or ``(x, value, low, high)`` where ``row`` summarises several copies."""
+    value = row.get(key)
+    out = (row[x], None if value is None else scale * value)
+    low, high = row.get(f"{key}:lo"), row.get(f"{key}:hi")
+    return out if low is None or high is None or value is None else (*out, scale * low, scale * high)
+
+
+def bare(keys):
+    """Without the names of the bounds."""
+    return [k for k in keys if not k.endswith((":lo", ":hi"))]
+
+
 class Build:
     def __init__(self, language):
         self.language = "it" if language == "it" else "en"
@@ -310,21 +331,37 @@ class Build:
         return dict(type="note", text=self.t(CODES.get(text, text)))
 
     def figures(self, items):
-        items = [dict(label=self.t(label), value=self.n(value, digits)) for label, value, digits in items
-                 if value is not None]
-        return dict(type="figures", items=items) if items else None
+        """``items`` are ``(label, value, digits)``, with ``low, high`` too where copies are summarised."""
+        out = []
+        for label, value, digits, *bounds in items:
+            if value is None:
+                continue
+            item = dict(label=self.t(label), value=self.n(value, digits))
+            if len(bounds) == 2 and None not in bounds and bounds[0] != bounds[1]:
+                item["range"] = f"{self.n(bounds[0], digits)} – {self.n(bounds[1], digits)}"
+            out.append(item)
+        return dict(type="figures", items=out) if out else None
 
     def chart(self, title, series, kind="line", x_label="Day", y_label="", log_x=False, log_y=False,
               comment=None, x_categories=None, y_categories=None):
         limit = SCATTER_POINTS if kind == "scatter" else LINE_POINTS
         drawn = []
         for name, points, style in series:
-            points = [(x, y) for x, y in points if (not log_x or x > 0) and (not log_y or (y or 0) > 0)]
-            if not any(y is not None for _, y in points):
+            points = [p for p in points if (not log_x or p[0] > 0) and (not log_y or (p[1] or 0) > 0)]
+            if not any(p[1] is not None for p in points):
                 continue
             points = thin(points, limit)
-            drawn.append(dict(name=name, style=style, x=[x for x, _ in points],
-                              y=[None if y is None else round(y, 6) for _, y in points]))
+
+            def column(i):
+                # A point without bounds, or with one a logarithmic axis cannot show, has no spread there.
+                found = [p[i] if len(p) > i else p[1] for p in points]
+                return [None if v is None else round(p[1] if log_y and v <= 0 else v, 6)
+                        for v, p in zip(found, points)]
+
+            one = dict(name=name, style=style, x=[p[0] for p in points], y=column(1))
+            if any(len(p) > 3 for p in points):
+                one["lo"], one["hi"] = column(2), column(3)
+            drawn.append(one)
         if not drawn:
             return None
         return dict(type="chart", kind=kind, title=title, x_label=self.t(x_label) if x_label else "",
@@ -333,7 +370,7 @@ class Build:
 
     def over_days(self, title, points, lines, y_label="", trend=False):
         """One chart of values against the day; ``lines`` are ``(key, name)``."""
-        series = [(self.t(name), [(p["x"], p.get(key)) for p in points], "line") for key, name in lines]
+        series = [(self.t(name), [at(p, key) for p in points], "line") for key, name in lines]
         comment = None
         if trend:
             found = [(p["x"], p.get(lines[0][0])) for p in points if p.get(lines[0][0]) is not None]
@@ -350,16 +387,21 @@ class Build:
         run, ratios = totals["run"], totals["ratios"]
         metrics = run.get("metrics") or {}
         agents, days, llm = run.get("agents"), run.get("days"), run.get("llm") or {}
+        ranges = run.get("ranges") or {}
+
+        def of(key, value, digits, scale=1):
+            bounds = ranges.get(key)
+            return (key, None if value is None else value * scale, digits,
+                    *([b * scale for b in bounds] if bounds else []))
         blocks = [self.heading("How big was the run?", "Totals of the whole run, as recorded in its database."),
                   self.figures([("Agents", agents, 0), ("Simulated days", days, 0), ("Rounds", run.get("rounds"), 0)]),
-                  self.figures([(key, value, 0) for key, value in metrics.items()]),
-                  self.figures([(key, value, 3) for key, value in (ratios or {}).items()])]
+                  self.figures([of(key, value, 0) for key, value in metrics.items()]),
+                  self.figures([of(key, value, 3) for key, value in (ratios or {}).items()])]
         if agents and days:
-            daily = self.figures([(key, None if value is None else value / agents / days, 2)
-                                  for key, value in metrics.items()])
+            daily = self.figures([of(key, value, 2, 1 / agents / days) for key, value in metrics.items()])
             if daily:
                 blocks += [self.heading("Per agent per day"), daily]
-        activity = self.activity(run.get("series") or {})
+        activity = self.activity(run.get("series") or {}, run.get("series_ranges") or {})
         health = self.figures([("Errors in the logs", (run.get("errors") or {}).get("count"), 0),
                                ("LLM calls", llm.get("calls"), 0), ("Input tokens", llm.get("input_tokens"), 0),
                                ("Output tokens", llm.get("output_tokens"), 0)])
@@ -367,12 +409,13 @@ class Build:
             blocks += [self.heading("How did the run go?", "What was written and done on each day."), activity, health]
         return self.section("overview", "Overview", [("all", "", blocks)])
 
-    def activity(self, series):
+    def activity(self, series, ranges=None):
         days = sorted({int(day) for found in series.values() for day in found})
         lines = []
         for key, found in series.items():
             counts = {int(day): count for day, count in found.items()}
-            lines.append((self.t(key), [(day + 1, counts.get(day, 0)) for day in days], "line"))
+            bounds = {int(day): pair for day, pair in ((ranges or {}).get(key) or {}).items()}
+            lines.append((self.t(key), [(day + 1, counts.get(day, 0), *bounds.get(day, ())) for day in days], "line"))
         return self.chart(self.t("Activity over time"), lines)
 
     def trait(self, name):
@@ -427,11 +470,15 @@ class Build:
 
     def degree(self, title, point, key, direction):
         users, above, curve = point.get("users") or 1, 0, []
-        for degree, count in reversed(point.get(key) or []):
-            above += count
-            if degree > 0:
-                curve.append((degree, above / users))
-        curve.reverse()
+        ready = point.get(key.replace("degrees", "ccdf"))  # copies: the median share, already cumulated
+        if ready is not None:
+            curve = [tuple(pair) for pair in ready]
+        else:
+            for degree, count in reversed(point.get(key) or []):
+                above += count
+                if degree > 0:
+                    curve.append((degree, above / users))
+            curve.reverse()
         series = [(self.t("data"), curve, "points")]
         fit = (point.get("fits") or {}).get(direction)
         if fit and curve:
@@ -439,7 +486,9 @@ class Build:
             series.append((self.model_name(fit["model"]), [(x, y) for x, y in fit["curve"] if y >= floor],
                            "line"))
         return self.chart(self.t(title), series, kind="scatter", x_label="Degree", y_label="Share of users",
-                          log_x=True, log_y=True, comment=self.fit_comment(fit))
+                          log_x=True, log_y=True, comment=self.fit_comment(fit) + (
+                              " " + self.t("{agree} of {of} copies agree.", agree=fit["agree"], of=fit["of"])
+                              if fit and fit.get("of", 0) > 1 else ""))
 
     def network(self, kind, value):
         if "unavailable" in value:
@@ -448,11 +497,14 @@ class Build:
         if not points:
             return [self.note("No simulated time.")]
         for p in points:
-            p["largest_percent"] = None if p.get("largest_share") is None else 100 * p["largest_share"]
+            for end in ("", ":lo", ":hi"):
+                share = p.get("largest_share" + end)
+                p["largest_percent" + end] = None if share is None else 100 * share
         last = points[-1]
-        summary = [("Users", last.get("users"), 0), ("Active users", last.get("active"), 0),
-                   ("Links", last.get("edges"), 0), ("Average degree", last.get("avg_degree"), 2),
-                   ("Density", last.get("density"), 4), ("Modularity", last.get("modularity"), 3)]
+        summary = [(label, last.get(key), digits, last.get(f"{key}:lo"), last.get(f"{key}:hi"))
+                   for label, key, digits in (("Users", "users", 0), ("Active users", "active", 0),
+                                              ("Links", "edges", 0), ("Average degree", "avg_degree", 2),
+                                              ("Density", "density", 4), ("Modularity", "modularity", 3))]
         blocks = [
             self.figures(summary),
             self.heading("How large is the network, and how fast does it grow?",
@@ -479,7 +531,7 @@ class Build:
                          "line is the distribution that describes the data best."),
             self.degree("Total degree", last, "degrees", "total"),
         ]
-        if "in_degrees" in last and kind != "match":
+        if ("in_degrees" in last or "in_ccdf" in last) and kind != "match":
             blocks += [self.degree("In-degree", last, "in_degrees", "in"),
                        self.degree("Out-degree", last, "out_degrees", "out")]
         return blocks + self.fit_history(kind, points)
@@ -519,7 +571,9 @@ class Build:
         if not points:
             return []
         for p in points:
-            p["top10_percent"] = None if p.get("top10_share") is None else 100 * p["top10_share"]
+            for end in ("", ":lo", ":hi"):
+                share = p.get("top10_share" + end)
+                p["top10_percent" + end] = None if share is None else 100 * share
         blocks = [
             self.heading("How much is recommended, and how far does it reach?",
                          "Recommendations of each day, and how many different contents and authors they cover."),
@@ -552,7 +606,7 @@ class Build:
                 return f"{name[:-7]} · {self.t('random fallback')}"
             return name.replace("-", " → ", 1)
 
-        keys = sorted({k for p in points for k in p if k.startswith("recsys:")})
+        keys = bare(sorted({k for p in points for k in p if k.startswith("recsys:")}))
         found = value.get("recsys") or {}
         names = value.get("recommenders") or []
         if not (keys or names or found.get("missing")):
@@ -568,9 +622,9 @@ class Build:
             return blocks
 
         def daily(key):
-            return [(p["x"], p.get(key, 0 if p.get("recsys_requests") else None)) for p in points]
+            return [at(p, key) if key in p else (p["x"], 0 if p.get("recsys_requests") else None) for p in points]
 
-        followed = sorted({k for p in points for k in p if k.startswith("recsys_followed:")})
+        followed = bare(sorted({k for p in points for k in p if k.startswith("recsys_followed:")}))
         share = found.get("coverage")  # 0..1
         if isinstance(share, (int, float)) and share < 0.995:
             blocks.append(dict(type="note", text=self.t(
@@ -581,12 +635,15 @@ class Build:
             self.chart(self.t("Posts recommended per day"),
                        [(label(k), daily("recsys_posts:" + k.split(":", 1)[1]), "line") for k in keys]),
             self.chart(self.t("Posts from followed authors (%)"),
-                       [(label(k), [(p["x"], p.get(k)) for p in points], "line") for k in followed]),
+                       [(label(k), [at(p, k) for p in points], "line") for k in followed]),
         ]
         if not followed:
             blocks.append(self.note("Posts from followed authors were not counted: it takes a run of a YSimulator "
                                     "that records them."))
         return blocks
+
+    def total(self, totals, label, key, digits):
+        return (label, totals.get(key), digits, totals.get(f"{key}:lo"), totals.get(f"{key}:hi"))
 
     def concentration(self, one):
         t = one["totals"]
@@ -599,10 +656,11 @@ class Build:
             self.heading("Do a few contents and creators take most of the attention?",
                          "Gini: 0 when all are recommended equally often, close to 1 when a few take everything; "
                          "contents and creators never recommended count. Each day includes everything up to it."),
-            self.figures([("Contents", t.get("contents"), 0), ("Creators", t.get("creators"), 0),
-                          ("Gini, contents", t.get("gini_content"), 3), ("Gini, creators", t.get("gini_creator"), 3),
-                          ("Contents recommended at least once (%)", t.get("coverage_content"), 1),
-                          ("Creators recommended at least once (%)", t.get("coverage_creator"), 1)]),
+            self.figures([self.total(t, *one_) for one_ in (
+                ("Contents", "contents", 0), ("Creators", "creators", 0), ("Gini, contents", "gini_content", 3),
+                ("Gini, creators", "gini_creator", 3),
+                ("Contents recommended at least once (%)", "coverage_content", 1),
+                ("Creators recommended at least once (%)", "coverage_creator", 1))]),
             dict(type="note", text=comment) if comment else None,
             self.over_days("Gini, contents", daily, [("gini_content", "Gini, contents"),
                                                      ("gini_creator", "Gini, creators")]),
@@ -631,14 +689,13 @@ class Build:
             self.heading("Are well connected creators seen more?",
                          "Creators are ordered by number of neighbours (followed or follower) at the end and cut into "
                          "20 groups of equal size: 1 has the least connected."),
-            self.figures([("Median number of neighbours", t.get("median_degree"), 1),
-                          ("Reciprocity", t.get("reciprocity"), 3)]),
+            self.figures([self.total(t, "Median number of neighbours", "median_degree", 1),
+                          self.total(t, "Reciprocity", "reciprocity", 3)]),
             dict(type="note", text=comment) if comment else None,
             self.chart(self.t("Recommendation share per creator (%)"),
-                       [(self.t("Creators"), [(g["x"], None if g["share"] is None else 100 * g["share"]) for g in groups],
-                         "line")], x_label=xs),
+                       [(self.t("Creators"), [at(g, "share", 100) for g in groups], "line")], x_label=xs),
             self.chart(self.t("Unique reach (% of users)"),
-                       [(self.t("Creators"), [(g["x"], g["reach"]) for g in groups], "line")], x_label=xs),
+                       [(self.t("Creators"), [at(g, "reach") for g in groups], "line")], x_label=xs),
         ]
 
     def popularity(self, one):
@@ -653,7 +710,7 @@ class Build:
                          "At each age of a content: Spearman correlation between the popularity collected so far (2 "
                          "points per reaction, 1 per comment) and the recommendations it still gets. Only contents "
                          "whose whole eligibility window is inside the simulation count."),
-            self.figures([("Whole window", t.get("auc"), 3), ("First 24 hours", t.get("auc24"), 3)]),
+            self.figures([self.total(t, "Whole window", "auc", 3), self.total(t, "First 24 hours", "auc24", 3)]),
             chart,
         ]
 
@@ -684,8 +741,9 @@ class Build:
                          "contents of neighbours a user was shown, minus times neighbours were shown theirs, divided "
                          "by the number of neighbours. Above zero the neighbourhood is more visible to the user than "
                          "the user is to it."),
-            self.figures([("Mean C", t.get("c_mean"), 4), ("Users with C above zero (%)", t.get("c_positive"), 1),
-                          ("Users with more visible followed accounts (%)", t.get("gap_share"), 1)]),
+            self.figures([self.total(t, "Mean C", "c_mean", 4),
+                          self.total(t, "Users with C above zero (%)", "c_positive", 1),
+                          self.total(t, "Users with more visible followed accounts (%)", "gap_share", 1)]),
             dict(type="note", text=" ".join(sentences)) if sentences else None,
             self.over_days("Mean C over time", windows, [("c_mean", "Mean C")]),
             self.over_days("Users with more visible followed accounts (%)", windows,
@@ -698,7 +756,7 @@ class Build:
             blocks.append(dict(type="note", text=self.t("Values are computed window by window of {n} days.",
                                                         n=one["window_days"])))
         bands = self.chart(self.t("Median C by band of visibility"),
-                           [("C", [(b["x"], b["c_median"]) for b in one.get("bands") or []], "line")],
+                           [("C", [at(b, "c_median") for b in one.get("bands") or []], "line")],
                            x_label="Own visibility", x_categories=BANDS)
         blocks.append(bands)
         if cloud:
@@ -717,7 +775,7 @@ class Build:
             if links:
                 blocks.append(dict(type="note", text=self.t(
                     "Mean correlation between consecutive windows {r}; {m}% of the top fifth stays there.",
-                    r=self.n(sum(value for _, value in links) / len(links), 3), m=self.n(matrix[4][4], 0))))
+                    r=self.n(sum(link[1] for link in links) / len(links), 3), m=self.n(matrix[4][4], 0))))
         return blocks
 
     def null_model(self, state, content, measured):
@@ -741,7 +799,10 @@ class Build:
         if one.get("missing"):
             return head + [self.note(one["missing"])]
         blocks = head
-        if state.get("stale"):
+        if value.get("computed_runs", 0) < state.get("of", 0) and value.get("computed_runs"):
+            ask["text"] = self.t("Not yet computed for every copy.")
+            blocks.append(ask)
+        elif state.get("stale"):
             ask["text"] = self.t("The simulation has changed since then.")
             blocks.append(ask)
         sentence = self.t("Observed C {c}, expected by chance {m}: z = {z}, p = {p}.", c=self.n(one["c_mean"], 4),
@@ -750,32 +811,40 @@ class Build:
                                  else "The difference can be explained by chance.")
         histogram = one.get("histogram") or []
         top = max((count for _, count in histogram), default=0)
-        seen = {b["x"]: b["c_median"] for b in measured.get("bands") or []}
+        seen = {b["x"]: at(b, "c_median")[1:] for b in measured.get("bands") or []}
         bands = one.get("bands") or []
         blocks += [
-            self.figures([("Observed C", one["c_mean"], 4), ("Mean of the null model", one["null_mean"], 4),
-                          ("Standard deviation of the null model", one["null_sd"], 4), ("z", one["z"], 2),
-                          ("p", one["p"], 4), ("Share due to routing (%)", one.get("routing"), 1)]),
+            self.figures([self.total(one, "Observed C", "c_mean", 4),
+                          self.total(one, "Mean of the null model", "null_mean", 4),
+                          self.total(one, "Standard deviation of the null model", "null_sd", 4),
+                          self.total(one, "z", "z", 2), self.total(one, "p", "p", 4),
+                          self.total(one, "Share due to routing (%)", "routing", 1)]),
             dict(type="note", text=sentence),
             self.chart(self.t("Observed against chance"),
                        [(self.t("Permutations"), histogram, "line"),
                         (self.t("Observed"), [(one["c_mean"], 0), (one["c_mean"], top)], "marker")],
                        x_label="Mean C", y_label="Permutations"),
             self.chart(self.t("Median C by band of visibility") + " · " + self.t("Observed against chance"),
-                       [(self.t("Observed"), [(b["x"], seen.get(b["x"])) for b in bands], "line"),
+                       [(self.t("Observed"), [(b["x"], *seen.get(b["x"], (None,))) for b in bands], "line"),
                         (self.t("Mean of the null model"), [(b["x"], b["mean"]) for b in bands], "dashed"),
                         (self.t("Null model, 2.5–97.5%"), [(b["x"], b["low"]) for b in bands], "bound"),
                         (self.t("Null model, 2.5–97.5%"), [(b["x"], b["high"]) for b in bands], "bound")],
                        x_label="Own visibility", x_categories=BANDS),
             self.chart(self.t("Mean C over time") + " · " + self.t("Observed against chance"),
-                       [(self.t("Observed"), [(p["x"], p.get("c_mean")) for p in measured.get("windows") or []],
-                         "line"),
+                       [(self.t("Observed"), [at(p, "c_mean") for p in measured.get("windows") or []], "line"),
                         (self.t("Mean of the null model"), [(p["x"], p["null_mean"])
                                                             for p in one.get("windows") or []], "dashed")]),
-            dict(type="note", text=self.t("Computed with {p} permutations.", p=self.n(value.get("permutations"), 0)))
+            dict(type="note", text=self.t("Computed with {p} permutations.", p=self.shuffles(value)))
             if value.get("permutations") else None,
+            dict(type="note", text=self.t("Null model computed for {k} of {n} copies; the histogram is the first one's.",
+                                          k=value["computed_runs"], n=state["of"]))
+            if value.get("computed_runs") else None,
         ]
         return blocks
+
+    def shuffles(self, value):
+        found = value.get("permutations")
+        return ", ".join(self.n(p, 0) for p in found) if isinstance(found, list) else self.n(found, 0)
 
     def visibility(self, value, null=None):
         if "unavailable" in value:
@@ -805,7 +874,7 @@ class Build:
 
 
 def build(raw, language="en"):
-    """``raw`` is the answer of the bridge; see ``shelf_bridge.read``."""
+    """``raw`` is the answer of the bridge; see ``shelf_bridge.read`` and ``shelf_bridge.group``."""
     b = Build(language)
     computed, missing, stale = [], [], False
     networks, visibility = [], None
@@ -817,12 +886,25 @@ def build(raw, language="en"):
             continue
         computed.append(result["computed"])
         stale = stale or result["stale"]
+        of, used = result.get("of"), result.get("used")
+        if of and used < of:  # said once, and offered for computation
+            missing.append(f"{b.t('Network') + ' · ' if what == 'network' else ''}{b.t(title)} ({used}/{of})")
         if what == "network":
             networks.append((kind, title, b.network(kind, value)))
         else:
             visibility = value
     shown = b.visibility(visibility, raw.get("null_model")) if visibility else None
-    sections = [b.overview(raw.get("totals")),
+    overview = b.overview(raw.get("totals"))
+    copies = raw.get("copies")
+    if copies:
+        note = dict(type="note", text=b.t(
+            "Median of {n} copies, with the band from the first to the third quartile (minimum and maximum below "
+            "4 copies). Each instant uses only the copies that reached it.", n=copies))
+        if overview:
+            overview["groups"][0]["blocks"].insert(0, note)
+        else:
+            overview = b.section("overview", "Overview", [("all", "", [note])])
+    sections = [overview,
                 b.population(raw.get("population")),
                 b.section("network", "Network", networks),
                 b.section("visibility", "Visibility", shown) if shown else None]

@@ -51,6 +51,33 @@ def classify(folder):
 def measured(folder):
     return ({'agents': 3, 'days': 2, 'rounds': 48, 'metrics': {'posts': 1234}}, {'toxicity': 0.25})
 """,
+    "adapters/__init__.py": "",
+    "adapters/population.py": "def load_agents(found):\n    return []\n",
+    "core/replicas.py": """
+def fingerprint(folder, found):
+    return (folder / 'config.json').read_text() if (folder / 'config.json').exists() else ''
+def common_name(names):
+    return names[0].split()[0]
+""",
+    "core/aggregate.py": """
+import statistics
+def spread(values):
+    known = sorted(v for v in values if v is not None)
+    return (statistics.median(known), known[0], known[-1]) if known else (None, None, None)
+def series(members, agents):
+    if len(members) == 1:
+        return members[0]
+    points = []
+    for row in zip(*(m['points'] for m in members)):
+        point = {'x': row[0]['x'], 'n': len(row)}
+        for key in row[0]:
+            if key not in ('x', 'degrees', 'fits'):
+                point[key], point[key + ':lo'], point[key + ':hi'] = spread([p.get(key) for p in row])
+        points.append(point)
+    return {'points': points}
+def nullmodel(members):
+    return members[0]
+""",
     "metrics/__init__.py": "",
     "metrics/network.py": "def kinds(family):\n    return ('follow',)\n",
     "metrics/store.py": """
@@ -163,6 +190,18 @@ def check_report():
         assert any("female 75% · 3" in line for line in lines)
 
 
+def check_copies():
+    """Values of several copies keep their median and their bounds."""
+    b = report.Build("en")
+    chart = b.over_days("Links", [{"x": 1, "edges": 5, "edges:lo": 3, "edges:hi": 9}, {"x": 2, "edges": 7}],
+                        [("edges", "Links")])
+    assert chart["series"][0]["lo"] == [3, 7] and chart["series"][0]["hi"] == [9, 7]
+    assert b.figures([("Links", 5, 0, 3, 9), ("Users", 4, 0, 4, 4)])["items"] == [
+        dict(label="Links", value="5", range="3 – 9"), dict(label="Users", value="4")]
+    degrees = b.degree("Total degree", {"ccdf": [[1, 1.0], [4, .5]], "users": 3}, "degrees", "total")
+    assert degrees["series"][0]["y"] == [1.0, .5]
+
+
 def charts(data):
     return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == "chart"]
 
@@ -172,6 +211,7 @@ def main():
     assert report.number(None) == "–" and report.thin(range(1000), 120)[-1] == 999
     assert len(report.thin(range(1000), 120)) == 120
     check_report()
+    check_copies()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp).resolve()
         os.environ["SIMSHELF_HOME"] = str(tmp / "shelf")
@@ -182,9 +222,9 @@ def main():
         (folder / "database_server.db").write_bytes(b"x")
         database = web / "db/dashboard.db"
         d = sqlite3.connect(database)
-        d.executescript("create table exps(idexp, db_name);"
-                        "insert into exps values(1,'experiments/abc/database_server.db'),(2,'experiments/gone/x.db'),"
-                        "(3,'experiments/../x.db');")
+        d.executescript("create table exps(idexp, db_name, exp_name);"
+                        "insert into exps values(1,'experiments/abc/database_server.db','Alpha'),(2,'experiments/gone/x.db','Gone'),"
+                        "(3,'experiments/../x.db','Bad');")
         d.commit()
         d.close()
         base = dict(database=str(database), experiments=str(web / "experiments"), stats_python=sys.executable)
@@ -318,6 +358,13 @@ def main():
                 time.sleep(0.1)
             assert answer["job"]["state"] == "done" and answer["can_compute"] and not answer["status"]["stale"]
             assert not blocks(answer, "compute")
+
+            # Copies of one configuration: grouped, and read as one only within what the caller may see.
+            listed = call(server, "/api/v1/stats/experiments", token)
+            assert listed["available"] and [e["group"] for e in listed["experiments"] if e["id"] == 1] == [None]
+            call(server, "/api/v1/stats/experiments", "wrong" * 8, expect=401)
+            alone = call(server, "/api/v1/experiments/1/stats?lang=en&scope=group", token)
+            assert alone["available"] and alone["sections"]
 
             # While a computation runs, following it does not read through the plugin again.
             from threading import Event

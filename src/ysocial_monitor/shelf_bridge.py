@@ -78,6 +78,169 @@ def null_model(row):
                 computed=state["computed"] if state else None, stale=bool(state and state["stale"]))
 
 
+def stamp(folder):
+    """Changes with the configuration files, which are all a fingerprint looks at."""
+    return ";".join(f"{p.name}:{p.stat().st_size}:{p.stat().st_mtime_ns}" for p in sorted(folder.glob("*.json")))
+
+
+def catalogue(experiments, request):
+    """Each experiment of the request with its folder, its configuration and what is stored for it.
+
+    ``known`` carries fingerprints from an earlier call: reading every configuration again is slow.
+    """
+    from simshelf.core import index
+    from simshelf.core.classify import classify
+    from simshelf.core.dashboard import dashboard_records
+    from simshelf.core.replicas import fingerprint
+    from simshelf.metrics import store
+    records, known, found = dashboard_records(experiments), request.get("known") or {}, []
+    for one in request["experiments_list"]:
+        name = one["folder"]
+        folder = experiments / name
+        if name in ("", ".", "..") or Path(name).name != name or not folder.is_dir():
+            continue
+        try:
+            seen, kept = stamp(folder), known.get(name)
+            kind = classify(folder)
+            replica = kept[1] if kept and kept[0] == seen else fingerprint(folder, kind)
+            row = dict(id=index.simulation_id(folder), path=str(folder), family=kind.family,
+                       signature=index._signature(folder, records.get(name)))
+            states = [store.find([row], what, sub)[0] for what, sub in subjects(kind.family)]
+            found.append(dict(id=one["id"], name=one["name"], folder=name, row=row, database=kind.database,
+                              replica=replica, stamp=seen, states=states))
+        except Exception as exc:  # one odd folder does not hide the others
+            print(f"catalogue {name}: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return found
+
+
+def listing(experiments, request):
+    from simshelf.core.replicas import common_name
+    found = catalogue(experiments, request)
+    groups = {}
+    for one in found:
+        if one["replica"]:
+            groups.setdefault(one["replica"], []).append(one)
+    out = []
+    for one in found:
+        family = groups.get(one["replica"], [])
+        ready = [s for s in one["states"] if s]
+        state = ("none" if not ready else "partial" if len(ready) < len(one["states"])
+                 else "stale" if any(s["stale"] for s in ready) else "ready")
+        many = len(family) > 1
+        out.append(dict(id=one["id"], stats=state, group=one["replica"] if many else None,
+                        group_name=common_name([m["name"] for m in family]) if many else None))
+    return dict(experiments=out, known={one["folder"]: [one["stamp"], one["replica"]] for one in found})
+
+
+def totals_of(folder, database):
+    from simshelf.core import compare
+    if database is not None and Path(database).stat().st_size <= INLINE_LIMIT:
+        run, ratios = compare.measured(folder)
+        return run, ratios
+    return totals_kept(folder)
+
+
+def summed_totals(members):
+    """The totals of several copies: medians, with the bounds under ``ranges`` and ``series_ranges``."""
+    from simshelf.core.aggregate import spread
+    found = []
+    for member in members:
+        try:
+            one = totals_of(Path(member["row"]["path"]), member["database"])
+            if one:
+                found.append(one)
+        except Exception as exc:
+            print(f"totals: {type(exc).__name__}: {exc}", file=sys.stderr)
+    if not found:
+        return None
+    runs, ratios = [run for run, _ in found], [ratio or {} for _, ratio in found]
+    ranges = {}
+
+    def middle(key, values):
+        value, low, high = spread(values)
+        if key and len(found) > 1 and low is not None:
+            ranges[key] = [low, high]
+        return value
+
+    def keys(dicts):
+        return dict.fromkeys(k for d in dicts for k in d)
+
+    run = {key: middle(None, [r.get(key) for r in runs]) for key in ("agents", "days", "rounds")}
+    run["metrics"] = {k: middle(k, [(r.get("metrics") or {}).get(k) for r in runs])
+                      for k in keys(r.get("metrics") or {} for r in runs)}
+    run["errors"] = dict(count=middle(None, [(r.get("errors") or {}).get("count") for r in runs]))
+    run["llm"] = {k: middle(None, [(r.get("llm") or {}).get(k) for r in runs])
+                  for k in ("calls", "input_tokens", "output_tokens")}
+    run["series"], run["series_ranges"] = {}, {}
+    for key in keys(r.get("series") or {} for r in runs):
+        daily = [({int(d): v for d, v in (r.get("series") or {}).get(key, {}).items()}, r.get("days")) for r in runs]
+        for day in sorted({d for counts, _ in daily for d in counts}):
+            # A copy that ended earlier says nothing about this day.
+            value, low, high = spread([counts.get(day, 0) for counts, days in daily
+                                       if days is None or day < days or day in counts])
+            run["series"].setdefault(key, {})[day] = value
+            run["series_ranges"].setdefault(key, {})[day] = [low, high]
+    out = {k: middle(k, [r.get(k) for r in ratios]) for k in keys(ratios)}
+    run["ranges"] = ranges
+    return dict(run=run, ratios=out)
+
+
+def group(experiments, request):
+    """All the copies of one experiment seen as one, put together by the plugin's own functions."""
+    from simshelf.core import aggregate, compare
+    from simshelf.metrics import store
+    everyone = catalogue(experiments, request)
+    target = next((one for one in everyone if one["id"] == request["experiment"]), None)
+    if target is None:
+        return dict(error="no_folder")
+    members = sorted((one for one in everyone
+                      if one is target or (target["replica"] and one["replica"] == target["replica"])),
+                     key=lambda one: one["id"])
+    result = dict(family=target["row"]["family"], copies=len(members), totals=summed_totals(members), results=[])
+    try:  # copies share their population: the first one speaks for all
+        result["population"] = compare.populations([Path(members[0]["row"]["path"])])
+    except Exception as exc:
+        print(f"population: {type(exc).__name__}: {exc}", file=sys.stderr)
+    for what, kind in subjects(result["family"]):
+        rows = [m["row"] for m in members]
+        states = store.find(rows, what, kind)
+        ready = [(row, state) for row, state in zip(rows, states) if state]
+        value = None
+        if ready:
+            try:
+                value = aggregate.series([store.get(row, what, kind) for row, _ in ready],
+                                         [compare_agents(row) for row, _ in ready])
+            except Exception as exc:
+                print(f"{what} {kind}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        result["results"].append(dict(what=what, kind=kind, value=value, of=len(rows), used=len(ready),
+                                      computed=min(s["computed"] for _, s in ready) if ready else None,
+                                      stale=any(s["stale"] for _, s in ready)))
+    try:
+        states = [null_model(m["row"]) for m in members]
+        if states[0]:
+            values = [s["value"] for s in states if s["value"] and "unavailable" not in s["value"]]
+            value = None
+            if len(values) == 1 and len(members) == 1:
+                value = values[0]
+            elif values:
+                value = aggregate.nullmodel(values)
+            result["null_model"] = dict(available=states[0]["available"], value=value, of=len(members),
+                                        stale=any(s["stale"] for s in states))
+    except Exception as exc:
+        print(f"null model: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return result
+
+
+def compare_agents(row):
+    """How many agents the simulation has, to express network measures per agent."""
+    from simshelf.core.classify import classify
+    from simshelf.adapters import population
+    try:
+        return len(population.load_agents(classify(Path(row["path"])).population)) or None
+    except Exception:
+        return None
+
+
 def read(row, found):
     from simshelf.core import compare
     from simshelf.metrics import store
@@ -161,6 +324,10 @@ def main():
         import simshelf.metrics.cache  # noqa: F401  (every dependency of the computations)
         from simshelf.config import home_dir
         return emit(dict(ok=True, version=version, home=str(home_dir())))
+    if mode == "list":
+        return emit(listing(experiments, request))
+    if mode == "group":
+        return emit(group(experiments, request))
     row, found = locate(experiments, request["folder"])
     if row is None:
         return emit(dict(error="no_folder"))

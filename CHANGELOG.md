@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.7.0
+
+- Copies of one configuration, recognised as SimulationShelf does, can be read as one: median with interquartile range (minimum and maximum below 4 copies), by the plugin's own functions. `ysocial-stats copies`, `show ID --all`, `compute ID --all`; `scope=group` and `GET /api/v1/stats/experiments` in the API.
+
 ## 4.6.1
 
 - While a computation runs, the statistics requests that follow it get the last reading and the progress, without starting the plugin each time: on a busy machine those reads could outlast the app's timeout.

@@ -134,30 +134,89 @@ def runtime():
                                    f"Python that runs YSocial. Tried: {', '.join(tried) or 'none'}. Last error: {problem}")
 
 
-def folder_of(experiment):
-    """The folder name of an experiment, from the database name YSocial records for it."""
-    with closing(E.ro(E.DB)) as db:
-        row = db.execute("select db_name from exps where idexp=?", (experiment,)).fetchone()
-    if not row:
-        raise Unavailable("no_experiment", f"There is no experiment {experiment}.")
-    parts = str(row[0] or "").replace("\\", "/").split("/")
+def folder_name(db_name):
+    """The folder of an experiment, from the database name YSocial records for it; None if there is none."""
+    parts = str(db_name or "").replace("\\", "/").split("/")
     if len(parts) >= 3 and parts[0] == "experiments" and parts[1] not in ("", ".", ".."):
         return parts[1]
     if len(parts) == 1 and parts[0].startswith("experiments_"):
         return parts[0].removeprefix("experiments_")
-    raise Unavailable("no_folder", "YSocial records no folder for this experiment.")
+    return None
 
 
-def read(experiment, language="en"):
+def folder_of(experiment):
+    with closing(E.ro(E.DB)) as db:
+        row = db.execute("select db_name from exps where idexp=?", (experiment,)).fetchone()
+    if not row:
+        raise Unavailable("no_experiment", f"There is no experiment {experiment}.")
+    name = folder_name(row[0])
+    if not name:
+        raise Unavailable("no_folder", "YSocial records no folder for this experiment.")
+    return name
+
+
+def known_experiments(visible=None):
+    """What the bridge needs to group experiments; ``visible`` limits them to what the caller may see."""
+    with closing(E.ro(E.DB)) as db:
+        rows = db.execute("select idexp, exp_name, db_name from exps order by idexp").fetchall()
+    return [dict(id=number, name=E.clean(name or number), folder=folder_name(db_name))
+            for number, name, db_name in rows
+            if folder_name(db_name) and (visible is None or number in visible)]
+
+
+_prints = {}      # experiments folder and folder -> [stamp of the configuration, fingerprint]
+
+
+def copies_request(visible, **extra):
+    with _guard:
+        known = {name: value for (root, name), value in _prints.items() if root == str(E.EXP)}
+    return request("", experiments_list=known_experiments(visible), known=known, **extra)
+
+
+def listing(visible=None):
+    """Per experiment: whether statistics are stored, and which others are copies of the same configuration."""
     python, _ = runtime()
-    raw = run(python, "read", request(folder_of(experiment)), READ_TIMEOUT)
+    raw = run(python, "list", copies_request(visible), READ_TIMEOUT)
+    with _guard:
+        _prints.update({(str(E.EXP), name): value for name, value in raw["known"].items()})
+    return raw["experiments"]
+
+
+def copies_of(experiment, visible=None):
+    """The experiment and its copies, by number."""
+    found = listing(visible)
+    group = next((e["group"] for e in found if e["id"] == experiment), None)
+    return [e["id"] for e in found if e["id"] == experiment or (group and e["group"] == group)]
+
+
+def read(experiment, language="en", copies=False, visible=None):
+    """One experiment or, with ``copies``, the median and spread over all the copies of its configuration."""
+    python, _ = runtime()
+    if copies:
+        raw = run(python, "group", copies_request(visible, experiment=experiment), READ_TIMEOUT)
+    else:
+        raw = run(python, "read", request(folder_of(experiment)), READ_TIMEOUT)
     if "error" in raw:
         raise Unavailable(raw["error"], "The folder of this experiment is not on this machine.")
     return report.build(raw, language)
 
 
-def compute(experiment, force=False, progress=lambda value: None, null_model=False):
+def compute(experiment, force=False, progress=lambda value: None, null_model=False, copies=False, visible=None):
     """Fill what is missing or outdated; returns the subjects that could not be read."""
+    wanted = copies_of(experiment, visible) if copies else [experiment]
+    failed = []
+    for number, one in enumerate(wanted):
+        try:
+            found = compute_one(one, force, lambda v, n=number: progress((n + v) / len(wanted)), null_model)
+        except Unavailable as exc:
+            if not copies:
+                raise
+            found = [exc.code]      # one broken copy does not stop the others
+        failed += [f"#{one} {name}" if copies else name for name in found]
+    return failed
+
+
+def compute_one(experiment, force, progress, null_model):
     python, _ = runtime()
     text = request(folder_of(experiment), force=force, null_model=null_model)
     result = None
@@ -219,7 +278,8 @@ def show(data, out=print):
                     out(f"\n{block['title']}")
                 elif block["type"] == "figures":
                     for item in block["items"]:
-                        out(f"  {item['label']}: {item['value']}")
+                        span = f"  ({item['range']})" if "range" in item else ""
+                        out(f"  {item['label']}: {item['value']}{span}")
                 elif block["type"] == "chart":
                     last = []
                     if block["kind"] == "line":
@@ -251,14 +311,16 @@ def main(argv=None):
                                      description="Statistics of an experiment, through the SimulationShelf plugin.")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--profile", metavar="NAME")
-    parser.add_argument("command", choices=("check", "show", "compute"))
+    parser.add_argument("command", choices=("check", "show", "compute", "copies"))
     parser.add_argument("experiment", nargs="?", type=int, help="experiment number, as shown by the monitor")
     parser.add_argument("--lang", choices=("en", "it"))
     parser.add_argument("--json", action="store_true", help="show: the data the app receives")
     parser.add_argument("--force", action="store_true", help="compute: also what is up to date")
+    parser.add_argument("--all", action="store_true",
+                        help="show: median over the copies of the experiment; compute: every copy")
     parser.add_argument("--null-model", action="store_true", help="compute: also the test against chance (slow)")
     args = parser.parse_args(argv)
-    if args.command != "check" and args.experiment is None:
+    if args.command in ("show", "compute") and args.experiment is None:
         parser.error("give the experiment number")
     try:
         cfg, state = settings.load(choose_profile(args.profile))
@@ -270,13 +332,24 @@ def main(argv=None):
             print(f"Python: {python}")
             print(f"Results: {facts['home']}")
             print("Requests from the app: " + ("on" if cfg["stats_compute"] else "off (stats_compute = false)"))
+        elif args.command == "copies":
+            found = listing()
+            names = {e["id"]: e["name"] for e in known_experiments()}
+            for group in dict.fromkeys(e["group"] for e in found if e["group"]):
+                members = [e for e in found if e["group"] == group]
+                print(f"{members[0]['group_name']} ({len(members)} copies)")
+                for e in members:
+                    print(f"  #{e['id']}  {names[e['id']]}  [statistics: {e['stats']}]")
+            single = [e for e in found if not e["group"]]
+            for e in single:
+                print(f"#{e['id']}  {names[e['id']]}  [statistics: {e['stats']}]")
         elif args.command == "show":
-            data = read(args.experiment, language)
+            data = read(args.experiment, language, args.all)
             print(json.dumps(data, ensure_ascii=False)) if args.json else show(data)
         else:
             def progress(value):
                 print(f"\r{int(100 * value):3d}%", end="", file=sys.stderr, flush=True)
-            failed = compute(args.experiment, args.force, progress, args.null_model)
+            failed = compute(args.experiment, args.force, progress, args.null_model, args.all)
             print("\r100%", file=sys.stderr)
             if failed:
                 print("Could not be read: " + ", ".join(failed), file=sys.stderr)
