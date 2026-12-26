@@ -111,7 +111,7 @@ ssh -t research-host 'ysocial-monitor --profile study attach'
 
 ### Statistics
 
-With the [SimulationShelf](https://github.com/YSocialTwin/SimulationShelf) plugin installed in YSocial:
+With the [SimulationShelf](https://github.com/YSocialTwin/SimulationShelf) plugin installed in YSocial (optional: without it the monitor works as before and the app hides statistics):
 
 ```bash
 ysocial-stats --profile study check        # plugin and Python in use

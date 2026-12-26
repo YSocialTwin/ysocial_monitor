@@ -150,6 +150,26 @@ def main():
         else:
             raise AssertionError("a missing plugin must be said")
 
+        # Without the plugin, which is optional, nothing is offered and nothing else is touched.
+        configure(stats_plugin="", stats_compute=True)
+        assert api.offered() == dict(stats=False, stats_compute=False)
+        rows = [dict(id=1)]
+        E.read = lambda: dict(rows=rows, t=time.time())
+        bare = tmp / "bare"
+        bare.mkdir()
+        key = "b" * 40
+        api.save_tokens(bare, {"phone": dict(hash=api.digest(key), created=0)})
+        server = api.Server("127.0.0.1", 0, bare, name="demo")
+        server.RequestHandlerClass.log_message = lambda *args: None
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            answer = call(server, "/api/v1/experiments/1/stats", key)
+            assert not answer["available"] and answer["reason"] == "no_plugin" and not answer["can_compute"]
+            call(server, "/api/v1/experiments/1/stats", key, {}, expect=404)
+            assert server.jobs.state(1) is None
+        finally:
+            server.shutdown()
+
         configure(stats_plugin=str(stub(tmp / "plugin")))
         assert stats.runtime()[1]["version"] == "0-stub"
         for experiment, code in ((9, "no_experiment"), (2, "no_folder"), (3, "no_folder")):

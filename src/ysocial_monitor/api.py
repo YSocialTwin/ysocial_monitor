@@ -200,6 +200,12 @@ def thin(rows, limit=120):
     return rows[::step]
 
 
+def offered():
+    """What the status says about statistics."""
+    shown = available()
+    return dict(stats=shown, stats_compute=shown and bool(E.CFG["stats_compute"]))
+
+
 def status(snap, name, allowed=None, account=None):
     r, st = snap["res"], snap["st"]
     rows = [e for e in snap["rows"] if allowed is None or e["id"] in allowed]
@@ -216,7 +222,7 @@ def status(snap, name, allowed=None, account=None):
         interval=E.PERIOD,
         user=dict(name=account["username"], role=account["role"]) if account else None,
         web_url=E.CFG["web_url"] or None,
-        stats=available(), stats_compute=bool(E.CFG["stats_compute"]),
+        **offered(),
         counts=dict(Counter(e["cat"] for e in rows)),
         scheduler=scheduler,
         machine=dict(cpu=r["cpu"], ram=r["ram"], disk=r["local"], shm=r["shm"], archive=r["hdd"],
@@ -235,20 +241,38 @@ _available = dict(value=False, checked=None)
 _probing = threading.Lock()
 
 
+def installed():
+    """Whether the plugin's files are there: cheap enough to look at every time."""
+    try:
+        stats.plugin_folder()
+        return True
+    except Exception:
+        return False
+
+
 def probe():
     try:
         stats.runtime()
-        _available["value"] = True
+        _available.update(value=True, problem=None)
     except Exception as exc:     # not installed, or a Python that cannot load it
-        print("ysocial-monitor api: statistics off:", E.clean(exc), file=sys.stderr)
-        _available["value"] = False
+        problem = E.clean(exc)
+        if problem != _available.get("problem"):     # said once, not at every look
+            print("ysocial-monitor api: statistics off:", problem, flush=True)
+        _available.update(value=False, problem=problem)
 
 
 def available():
-    """Whether statistics can be served, looked up again every ten minutes without delaying anybody."""
+    """Whether statistics can be offered. The plugin is optional: without it nothing else changes.
+
+    Whether a Python can load it is looked up in the background, so that nobody waits for it.
+    """
+    if not installed():
+        _available.update(value=False, checked=None)
+        return False
     now = time.monotonic()
     with _probing:
-        if _available["checked"] is None or now - _available["checked"] > 600:
+        wait = 600 if _available["value"] else 120
+        if _available["checked"] is None or now - _available["checked"] > wait:
             _available["checked"] = now
             threading.Thread(target=probe, daemon=True).start()
     return _available["value"]
@@ -417,7 +441,8 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def statistics(self, experiment, language):
-        answer = dict(api=API, available=True, reason=None, can_compute=bool(E.CFG["stats_compute"]),
+        answer = dict(api=API, available=True, reason=None,
+                      can_compute=bool(E.CFG["stats_compute"]) and installed(),
                       job=self.server.jobs.state(experiment), lang=language, sections=[],
                       status=dict(computed=None, stale=False, missing=[]))
         if not self.server.reading.acquire(timeout=30):
@@ -475,6 +500,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, dict(error="bad request"))
         if not self.visible(experiment, found[1]):
             return
+        if not installed():
+            return self.reply(404, dict(error="statistics are not available on this server"))
         job = self.server.jobs.submit(experiment, force)
         if job is None:
             return self.reply(429, dict(error="too many computations waiting"))

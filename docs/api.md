@@ -78,6 +78,8 @@ Responses include experiment, group, client and model names. They leave out path
 
 ## Statistics
 
+The plugin is optional. Without it the status says `"stats": false`, the app shows no statistics, computation is refused and everything else works as before.
+
 With the [SimulationShelf](https://github.com/YSocialTwin/SimulationShelf) plugin installed in YSocial, the API also serves the statistics of each experiment: the same measures, from the same store, as the plugin's pages. `ysocial-monitor` does not compute anything of its own, and the plugin is not changed.
 
 ```bash
