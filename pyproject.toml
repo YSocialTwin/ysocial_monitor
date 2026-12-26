@@ -14,6 +14,7 @@ dependencies = ["psutil>=6,<8", "textual>=3,<4"]
 
 [project.scripts]
 ysocial-monitor = "ysocial_monitor.cli:main"
+ysocial-stats = "ysocial_monitor.stats:main"
 
 [tool.setuptools]
 packages = ["ysocial_monitor"]

@@ -15,6 +15,7 @@ DEFAULTS = dict(
     archive_uuid="", retired_root="", archive_service="", archive_timer="",
     web_url="", web_timeout=10, restart_alert=3,
     api_host="127.0.0.1", api_port=8765, api_tls_cert="", api_tls_key="", api_login=False, api_token_days=90,
+    stats_plugin="", stats_python="", stats_compute=False,
 )
 
 def root(var, fallback):
@@ -57,7 +58,8 @@ def validate(values):
             raise ValueError(f"Invalid {key}")
     if not 10 <= cfg["interval"] <= 300 or not 0 < cfg["slow_fraction"] < 1:
         raise ValueError("Use interval 10..300 and slow_fraction between 0 and 1.")
-    for key in ("archive_root","archive_mount","retired_root","ray_dir","experiments","database"):
+    for key in ("archive_root","archive_mount","retired_root","ray_dir","experiments","database",
+                "stats_plugin","stats_python"):
         if cfg[key]:
             absolute(cfg[key])
     if cfg["archive_uuid"] and not cfg["archive_mount"]:

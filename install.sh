@@ -35,6 +35,8 @@ done
 bin="$HOME/.local/bin"
 link="$bin/ysocial-monitor"
 if [[ -e $link || -L $link ]] && [[ $(readlink "$link") != "$venv/bin/ysocial-monitor" ]]; then fail "$link exists and was not created by this installer (pipx?). Remove it first."; fi
+stats="$bin/ysocial-stats"
+if [[ -e $stats || -L $stats ]] && [[ $(readlink "$stats") != "$venv/bin/ysocial-stats" ]]; then fail "$stats exists and was not created by this installer. Remove it first."; fi
 updater="$bin/ysocial-update"
 if [[ -e $updater || -L $updater ]] && ! grep -qF '# ysocial-update: generated' "$updater"; then fail "$updater exists and was not created by this installer. Remove it first."; fi
 # Everything that can stop the operations installer is checked before anything changes.
@@ -43,7 +45,8 @@ if (( ops )); then bash ops/install.sh --check ${side[@]+"${side[@]}"}; fi
 "$venv/bin/python" -m pip install --quiet .
 mkdir -p "$bin"
 ln -sfn "$venv/bin/ysocial-monitor" "$link"
-echo "Installed ysocial-monitor in $bin."
+ln -sfn "$venv/bin/ysocial-stats" "$stats"
+echo "Installed ysocial-monitor and ysocial-stats in $bin."
 
 if (( ops )); then
   if command -v screen >/dev/null; then :; else echo "Warning: GNU Screen is missing; ysocial-start needs it." >&2; fi
