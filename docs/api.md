@@ -111,3 +111,13 @@ With it, any account or token that can see an experiment can ask for its statist
 The answer of `GET` has `available` (with `reason`: `no_plugin`, `no_python`, `no_experiment`, `no_folder`, `timeout` or `plugin_error` when false), `status` (`computed`, `stale`, `missing`), `job` (`state`, `progress`), `can_compute` and `sections`. Sections hold groups, groups hold blocks of type `heading`, `figures`, `chart`, `bars`, `matrix`, `note` or `compute` (something that can be computed on request, named by `subject`), with their texts already in the requested language. A client leaves out the types it does not know.
 
 The sections follow SimulationShelf's pages for one simulation: overview, population, network and visibility. Not reproduced: comparisons between simulations, the choice of an earlier day for the degree distributions, hourly networks, and the configuration and files of the experiment.
+
+## Queue of computations
+
+`GET /api/v1/jobs` lists what was asked since the service started, limited to the experiments the caller may see: `experiment`, `copies`, `null_model`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `progress` and, while waiting, `position`. One computation runs at a time.
+
+`POST /api/v1/experiments/<id>/stats/cancel` (with `{"scope": "group"}` for the job over the copies) drops a waiting job or stops the running one. It needs `stats_compute`, like asking. Results already stored stay.
+
+## Errors from the logs
+
+Off by default: add `log_errors = true` to the profile and restart the service. `GET /api/v1/experiments/<id>/errors` then returns up to 20 recent error lines from the `.log` files of the experiment's folder (`file`, `time`, `level`, `text`, `count`). Absolute paths are cut to the file name; addresses, e-mail addresses, keys, tokens and the host name are replaced. The filter cannot recognise everything: an error message may quote text a simulation handled, so enable it only if the people who can sign in may read that.

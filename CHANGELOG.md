@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.9.0
+
+- The computations asked through the API are listed (`GET /api/v1/jobs`) and can be cancelled, waiting or running (`POST /api/v1/experiments/<id>/stats/cancel`).
+- The last errors of an experiment's logs (`GET /api/v1/experiments/<id>/errors`), with paths, addresses and keys taken out. Off unless the profile says `log_errors = true`.
+
 ## 4.8.1
 
 - With many experiments, finding the copies could take longer than it was allowed to, start over at every request and keep the machine busy. It is now done on the side at low priority, a part at a time, and saved: the API prepares the list when it starts and refreshes it every 5 minutes, and requests get it at once, with `pending` while there is more to read.

@@ -8,6 +8,7 @@ import io
 import csv
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -16,7 +17,7 @@ from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from ysocial_monitor import api, engine as E, report, settings, stats, export
+from ysocial_monitor import api, engine as E, logs, report, settings, stats, export
 
 STUB = {
     "__init__.py": "__version__ = '0-stub'\n",
@@ -209,12 +210,79 @@ def charts(data):
     return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == "chart"]
 
 
+def check_logs():
+    """What leaves the machine from a log: the error, not where things are or who may use them."""
+    hidden = logs.hide("open /home/someone/YSocial/y_web/experiments/abc/pop.json at http://10.1.2.3:5000/x?k=1 "
+                       "from 192.168.0.7:80, api_key=abcdef123456 Authorization: Bearer XyZ.123 mail a.b@cnr.it "
+                       "sk-proj-abcdefgh123456 C:\\Users\\me\\file.txt fe80::1ff:fe23:4567:890a")
+    for secret in ("/home/", "someone", "10.1.2.3", "192.168", "abcdef123456", "XyZ.123", "a.b@cnr.it",
+                   "sk-proj", "Users", "fe80"):
+        assert secret not in hidden, (secret, hidden)
+    assert "…/pop.json" in hidden and "…\\file.txt" in hidden, hidden
+    assert logs.hide("done 3/5 rounds at 10:00:00") == "done 3/5 rounds at 10:00:00"
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "abc"
+        (folder / "logs").mkdir(parents=True)
+        fatal = json.dumps(dict(timestamp="2026-01-02T03:04:05", level="ERROR", message="fatal runtime error",
+                                error_type="ActorDiedError", traceback="Traceback\n  File /srv/x.py\nBoom: no"))
+        (folder / "logs" / "abc:base_execution.log").write_text(
+            json.dumps(dict(level="INFO", message="fine")) + "\n" + fatal + "\n" + fatal + "\n")
+        (folder / "server.log").write_text("2026-01-01 10:00:00 INFO ok\n"
+                                           "2026-01-01 10:00:01 ERROR - cannot reach /opt/ray/sock\n")
+        outside = Path(tmp) / "outside.log"
+        outside.write_text("ERROR private\n")
+        (folder / "logs" / "link.log").symlink_to(outside)
+        found = logs.errors(folder)
+        assert [e["file"] for e in found] == ["server.log", "base_execution.log"], found
+        assert found[0]["text"] == "ERROR - cannot reach …/sock", found
+        assert found[1]["count"] == 2 and found[1]["text"].endswith("ActorDiedError · Boom: no"), found
+        assert logs.errors(Path(tmp) / "none") == []
+
+
+def check_cancel():
+    """Asking to stop ends the process of the computation; waiting jobs are dropped."""
+    from threading import Event
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    cancel = Event()
+    Thread(target=stats.stop_when, args=(cancel, process), daemon=True).start()
+    cancel.set()
+    process.wait(timeout=10)
+    real, started = stats.compute, Event()
+
+    def slow(experiment, force, progress, null_model, copies, visible, cancel):
+        started.set()
+        if cancel.wait(30):
+            raise stats.Cancelled
+        return []
+
+    stats.compute = slow
+    try:
+        jobs = api.Jobs()
+        jobs.submit(1)
+        assert started.wait(5)
+        jobs.submit(2, null_model=True, copies=True)
+        listed = {(j["experiment"], j["copies"]): j for j in jobs.all()}
+        assert listed[1, False]["state"] == "running" and listed[2, True]["position"] == 1
+        assert listed[2, True]["null_model"] is True
+        assert jobs.cancel(2, True)["state"] == "cancelled" and jobs.cancel(2, True) is None
+        assert jobs.cancel(1) and jobs.cancel(7) is None
+        for _ in range(100):
+            if jobs.state(1)["state"] == "cancelled":
+                break
+            time.sleep(0.05)
+        assert jobs.state(1)["state"] == "cancelled" and not jobs.active()
+    finally:
+        stats.compute = real
+
+
 def main():
     assert report.number(1234567, "it") == "1.234.567" and report.number(0.25, "en") == "0.25"
     assert report.number(None) == "–" and report.thin(range(1000), 120)[-1] == 999
     assert len(report.thin(range(1000), 120)) == 120
     check_report()
     check_copies()
+    check_logs()
+    check_cancel()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp).resolve()
         os.environ["SIMSHELF_HOME"] = str(tmp / "shelf")
@@ -245,7 +313,7 @@ def main():
 
         # Without the plugin, which is optional, nothing is offered and nothing else is touched.
         configure(stats_plugin="", stats_compute=True)
-        assert api.offered() == dict(stats=False, stats_compute=False)
+        assert api.offered() == dict(stats=False, stats_compute=False, jobs=False, log_errors=False)
         rows = [dict(id=1)]
         E.read = lambda: dict(rows=rows, t=time.time())
         bare = tmp / "bare"
@@ -380,6 +448,22 @@ def main():
                 time.sleep(0.1)
             assert answer["job"]["state"] == "done" and answer["can_compute"] and not answer["status"]["stale"]
             assert not blocks(answer, "compute")
+
+            # The queue, and the errors of the logs only when the profile allows them.
+            queue = call(server, "/api/v1/jobs", token)
+            assert queue["can_compute"] and [(j["experiment"], j["state"]) for j in queue["jobs"]] == [(1, "done")]
+            call(server, "/api/v1/jobs", "wrong" * 8, expect=401)
+            call(server, "/api/v1/experiments/1/stats/cancel", token, {}, expect=409)
+            call(server, "/api/v1/experiments/7/stats/cancel", token, {}, expect=404)
+            off = call(server, "/api/v1/experiments/1/errors", token)
+            assert off["reason"] == "disabled" and off["entries"] == []
+            (folder / "server.log").write_text("ERROR boom in /very/private/place.py\n")
+            configure(stats_plugin=str(tmp / "plugin"), stats_compute=True, log_errors=True)
+            found = call(server, "/api/v1/experiments/1/errors", token)
+            assert found["available"] and found["entries"][0]["text"] == "ERROR boom in …/place.py"
+            assert call(server, "/api/v1/experiments/2/errors", token)["reason"] == "no_folder"
+            call(server, "/api/v1/experiments/7/errors", token, expect=404)
+            (folder / "server.log").unlink()
 
             # Copies of one configuration: grouped, and read as one only within what the caller may see.
             listed = call(server, "/api/v1/stats/experiments", token)

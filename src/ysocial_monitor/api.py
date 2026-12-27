@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, accounts, engine as E, export, stats
+from . import __version__, accounts, engine as E, export, logs, stats
 
 API = 1
 # Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
@@ -203,7 +203,8 @@ def thin(rows, limit=120):
 def offered():
     """What the status says about statistics."""
     shown = available()
-    return dict(stats=shown, stats_compute=shown and bool(E.CFG["stats_compute"]))
+    compute = shown and bool(E.CFG["stats_compute"])
+    return dict(stats=shown, stats_compute=compute, jobs=compute, log_errors=bool(E.CFG["log_errors"]))
 
 
 def status(snap, name, allowed=None, account=None):
@@ -285,6 +286,7 @@ class Jobs:
     def __init__(self):
         self.guard = threading.Lock()
         self.jobs = {}
+        self.cancels = {}
         self.queue = []
         self.worker = None
         self.finished = lambda: None
@@ -293,6 +295,27 @@ class Jobs:
         with self.guard:
             job = self.jobs.get((experiment, copies))
             return dict(job) if job else None
+
+    def all(self):
+        """Every job since the service started, those waiting in the order they will run."""
+        with self.guard:
+            waiting = {key: n + 1 for n, (key, *_) in enumerate(self.queue)}
+            return [dict(job, experiment=key[0], copies=key[1], position=waiting.get(key))
+                    for key, job in self.jobs.items()]
+
+    def cancel(self, experiment, copies=False):
+        """Drop a waiting job or stop the running one; None when there is nothing to stop."""
+        key = (experiment, copies)
+        with self.guard:
+            job = self.jobs.get(key)
+            if not job or job["state"] not in ("queued", "running"):
+                return None
+            if job["state"] == "queued":
+                self.queue = [item for item in self.queue if item[0] != key]
+                job["state"] = "cancelled"
+            else:
+                self.cancels[key].set()     # the worker says when it has stopped
+            return dict(job)
 
     def active(self):
         with self.guard:
@@ -307,7 +330,10 @@ class Jobs:
                 return dict(job)
             if len(self.queue) >= MAX_JOBS:
                 return None
-            job = self.jobs[key] = dict(state="queued", progress=0.0, failed=[], error=None)
+            self.jobs.pop(key, None)     # asked again: it goes to the end of the list too
+            job = self.jobs[key] = dict(state="queued", progress=0.0, failed=[], error=None,
+                                        null_model=null_model, asked=time.time())
+            self.cancels[key] = threading.Event()
             self.queue.append((key, force, null_model, visible))
             if not self.worker:
                 self.worker = threading.Thread(target=self.work, daemon=True)
@@ -325,12 +351,16 @@ class Jobs:
                     self.worker = None
                     return
                 key, force, null_model, visible = self.queue.pop(0)
-            self.update(key, state="running")
+                self.jobs[key]["state"] = "running"
+                cancel = self.cancels[key]
             try:
                 failed = stats.compute(key[0], force, lambda v: self.update(key, progress=v), null_model,
-                                       key[1], visible)
+                                       key[1], visible, cancel)
                 self.finished()
                 self.update(key, state="done", progress=1.0, failed=failed)
+            except stats.Cancelled:
+                self.finished()
+                self.update(key, state="cancelled")
             except Exception as exc:
                 print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
                 self.finished()
@@ -512,6 +542,49 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, dict(api=API, available=found is not None, pending=bool(pending),
                                     experiments=stats.seen_by(found or [], visible)))
 
+    def computations(self, allowed):
+        """What is being computed, waits to be, or was since the service started."""
+        visible = self.seen(allowed)
+        if visible is None:
+            return
+        found = [job for job in self.server.jobs.all() if job["experiment"] in visible]
+        return self.reply(200, dict(api=API, can_compute=bool(E.CFG["stats_compute"]), jobs=found))
+
+    def cancel_statistics(self, experiment):
+        found = self.caller()
+        if not found:
+            return
+        if not E.CFG["stats_compute"]:
+            return self.reply(403, dict(error="computing on request is disabled (stats_compute)"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= MAX_BODY:
+                raise ValueError
+            copies = json.loads(self.rfile.read(length) or b"{}").get("scope") == "group"
+        except (ValueError, AttributeError):
+            return self.reply(400, dict(error="bad request"))
+        if self.visible(experiment, found[1]) is None:
+            return
+        job = self.server.jobs.cancel(experiment, copies)
+        if job is None:
+            return self.reply(409, dict(error="nothing to cancel"))
+        print(f"ysocial-monitor api: computation of experiment {experiment} cancelled by {E.clean(found[0])}",
+              flush=True)
+        return self.reply(202, dict(api=API, job=job))
+
+    def log_errors(self, experiment):
+        if not E.CFG["log_errors"]:
+            return self.reply(200, dict(api=API, available=False, reason="disabled", entries=[]))
+        try:
+            folder = E.EXP / stats.folder_of(experiment)
+            if not folder.is_dir():
+                raise FileNotFoundError(f"The folder of experiment {experiment} is not on this machine.")
+            found = logs.errors(folder)
+        except Exception as exc:     # no folder on record, or it cannot be read
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            return self.reply(200, dict(api=API, available=False, reason="no_folder", entries=[]))
+        return self.reply(200, dict(api=API, available=True, reason=None, entries=found))
+
     def export_data(self, experiment, language, copies, visible):
         """The data of the charts at full resolution, as CSV texts."""
         if not self.server.reading.acquire(timeout=30):
@@ -575,6 +648,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/v1/stats/experiments":
             return self.listing(allowed)
+        if self.path == "/api/v1/jobs":
+            return self.computations(allowed)
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/errors", self.path)
+        if wanted:
+            if self.visible(int(wanted[1]), allowed) is not None:
+                self.log_errors(int(wanted[1]))
+            return
         match = re.fullmatch(r"/api/v1/(status|experiments/(\d{1,18}))", self.path)
         if not match:
             return self.reply(404, dict(error="not found"))
@@ -617,6 +697,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(202, dict(api=API, job=job))
 
     def do_POST(self):
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats/cancel", self.path)
+        if wanted:
+            return self.cancel_statistics(int(wanted[1]))
         wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats", self.path)
         if wanted:
             return self.request_statistics(int(wanted[1]))

@@ -180,6 +180,7 @@ Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honored. All options, with t
 | `storage_minutes` | How often experiment sizes are measured, on a separate thread |
 | `restart_alert` | Alert after this many restarts of one run within an hour |
 | `stats_plugin`, `stats_python`, `stats_compute` | [Statistics](docs/api.md#statistics): where the plugin and its Python are, and whether the app may ask for computation |
+| `log_errors` | [Errors from the logs](docs/api.md#errors-from-the-logs) in the app, filtered; off by default |
 | `web_url`, `web_timeout` | Optional check that a YSocial page answers, e.g. `"http://127.0.0.1:8080/"`; off by default |
 | `api_host`, `api_port`, `api_tls_cert`, `api_tls_key` | Address and optional TLS of the [remote API](docs/api.md) |
 | `api_login`, `api_token_days` | [Sign-in with YSocial accounts](docs/api.md#password-login), HTTPS only; off by default |

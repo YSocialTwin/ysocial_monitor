@@ -16,6 +16,7 @@ DEFAULTS = dict(
     web_url="", web_timeout=10, restart_alert=3,
     api_host="127.0.0.1", api_port=8765, api_tls_cert="", api_tls_key="", api_login=False, api_token_days=90,
     stats_plugin="", stats_python="", stats_compute=False,
+    log_errors=False,
 )
 
 def root(var, fallback):

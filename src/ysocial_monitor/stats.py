@@ -25,6 +25,10 @@ READ_TIMEOUT = 120
 COMPUTE_TIMEOUT = 6 * 3600
 
 
+class Cancelled(Exception):
+    """A computation stopped on request."""
+
+
 class Unavailable(Exception):
     """``code`` is stable (the app translates it); the message explains what to do."""
 
@@ -270,13 +274,16 @@ def read(experiment, language="en", copies=False, visible=None, full=False):
     return report.build(raw, language, full)
 
 
-def compute(experiment, force=False, progress=lambda value: None, null_model=False, copies=False, visible=None):
+def compute(experiment, force=False, progress=lambda value: None, null_model=False, copies=False, visible=None,
+            cancel=None):
     """Fill what is missing or outdated; returns the subjects that could not be read."""
     wanted = copies_of(experiment, visible) if copies else [experiment]
     failed = []
     for number, one in enumerate(wanted):
+        if cancel and cancel.is_set():
+            raise Cancelled
         try:
-            found = compute_one(one, force, lambda v, n=number: progress((n + v) / len(wanted)), null_model)
+            found = compute_one(one, force, lambda v, n=number: progress((n + v) / len(wanted)), null_model, cancel)
         except Unavailable as exc:
             if not copies:
                 raise
@@ -285,7 +292,15 @@ def compute(experiment, force=False, progress=lambda value: None, null_model=Fal
     return failed
 
 
-def compute_one(experiment, force, progress, null_model):
+def stop_when(cancel, process):
+    """End a computation when asked. Results are stored one subject at a time, each in one transaction."""
+    while process.poll() is None:
+        if cancel.wait(0.5):
+            process.kill()
+            return
+
+
+def compute_one(experiment, force, progress, null_model, cancel=None):
     python, _ = runtime()
     text = request(folder_of(experiment), force=force, null_model=null_model)
     result = None
@@ -294,6 +309,8 @@ def compute_one(experiment, force, progress, null_model):
                                    stderr=errors, text=True)
         timer = threading.Timer(COMPUTE_TIMEOUT, process.kill)
         timer.start()
+        if cancel:
+            threading.Thread(target=stop_when, args=(cancel, process), daemon=True).start()
         try:
             process.stdin.write(text)
             process.stdin.close()
@@ -313,6 +330,8 @@ def compute_one(experiment, force, progress, null_model):
             timer.cancel()
             if process.poll() is None:
                 process.kill()
+        if cancel and cancel.is_set() and (result is None or "error" in result):
+            raise Cancelled
         if result is None or "error" in result:
             errors.seek(0)
             last = (errors.read().strip().splitlines() or ["stopped"])[-1]
