@@ -314,7 +314,8 @@ def bare(keys):
 
 
 class Build:
-    def __init__(self, language):
+    def __init__(self, language, full=False):
+        self.full = full      # for export: every point, numbers as they are
         self.language = "it" if language == "it" else "en"
 
     def t(self, text, **values):
@@ -337,6 +338,8 @@ class Build:
             if value is None:
                 continue
             item = dict(label=self.t(label), value=self.n(value, digits))
+            if self.full:
+                item["raw"] = [value, *bounds] if len(bounds) == 2 else [value]
             if len(bounds) == 2 and None not in bounds and bounds[0] != bounds[1]:
                 item["range"] = f"{self.n(bounds[0], digits)} – {self.n(bounds[1], digits)}"
             out.append(item)
@@ -347,14 +350,18 @@ class Build:
         limit = SCATTER_POINTS if kind == "scatter" else LINE_POINTS
         drawn = []
         for name, points, style in series:
-            points = [p for p in points if (not log_x or p[0] > 0) and (not log_y or (p[1] or 0) > 0)]
+            if not self.full:      # a logarithmic axis cannot draw these; a file can hold them
+                points = [p for p in points if (not log_x or p[0] > 0) and (not log_y or (p[1] or 0) > 0)]
             if not any(p[1] is not None for p in points):
                 continue
-            points = thin(points, limit)
+            if not self.full:
+                points = thin(points, limit)
 
             def column(i):
                 # A point without bounds, or with one a logarithmic axis cannot show, has no spread there.
                 found = [p[i] if len(p) > i else p[1] for p in points]
+                if self.full:
+                    return found
                 return [None if v is None else round(p[1] if log_y and v <= 0 else v, 6)
                         for v, p in zip(found, points)]
 
@@ -438,8 +445,9 @@ class Build:
             if len(labels) == 1 and counts[0] == agents:
                 same.append(f"{self.trait(name)}: {labels[0]}")
                 continue
-            items = [dict(label=label, value=round(100 * count / agents, 1),
-                          text=f"{self.n(100 * count / agents, 1)}% · {self.n(count, 0)}")
+            items = [dict(label=label, value=100 * count / agents if self.full else round(100 * count / agents, 1),
+                          text=f"{self.n(100 * count / agents, 1)}% · {self.n(count, 0)}",
+                          **(dict(count=count) if self.full else {}))
                      for label, count in zip(labels, counts)]
             bars[name] = dict(type="bars", title=self.trait(name), items=items, comment=self.t(
                 "Each agent can have several interests: the shares add up to more than 100%.")
@@ -770,7 +778,7 @@ class Build:
                                     "they are in at the next one. A strong diagonal means the same users keep their "
                                     "advantage."),
                        dict(type="matrix", title=self.t("Group before (row) and after (column), %"),
-                            rows=[[round(v) for v in row] for row in matrix])]
+                            rows=[list(row) if self.full else [round(v) for v in row] for row in matrix])]
             links = one["persistence"].get("correlation") or []
             if links:
                 blocks.append(dict(type="note", text=self.t(
@@ -873,9 +881,9 @@ class Build:
         return dict(key=key, title=self.t(title), groups=out) if out else None
 
 
-def build(raw, language="en"):
+def build(raw, language="en", full=False):
     """``raw`` is the answer of the bridge; see ``shelf_bridge.read`` and ``shelf_bridge.group``."""
-    b = Build(language)
+    b = Build(language, full)
     computed, missing, stale = [], [], False
     networks, visibility = [], None
     for result in raw["results"]:

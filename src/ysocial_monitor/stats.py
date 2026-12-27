@@ -11,12 +11,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import zipfile
 from contextlib import closing
 from pathlib import Path
 
 import psutil
 
-from . import __version__, engine as E, report, settings
+from . import __version__, engine as E, export, report, settings
 
 BRIDGE = Path(__file__).with_name("shelf_bridge.py")
 READ_TIMEOUT = 120
@@ -189,7 +190,7 @@ def copies_of(experiment, visible=None):
     return [e["id"] for e in found if e["id"] == experiment or (group and e["group"] == group)]
 
 
-def read(experiment, language="en", copies=False, visible=None):
+def read(experiment, language="en", copies=False, visible=None, full=False):
     """One experiment or, with ``copies``, the median and spread over all the copies of its configuration."""
     python, _ = runtime()
     if copies:
@@ -198,7 +199,7 @@ def read(experiment, language="en", copies=False, visible=None):
         raw = run(python, "read", request(folder_of(experiment)), READ_TIMEOUT)
     if "error" in raw:
         raise Unavailable(raw["error"], "The folder of this experiment is not on this machine.")
-    return report.build(raw, language)
+    return report.build(raw, language, full)
 
 
 def compute(experiment, force=False, progress=lambda value: None, null_model=False, copies=False, visible=None):
@@ -262,6 +263,21 @@ def choose_profile(name):
     return names[0]
 
 
+def export_zip(experiment, target, language, copies=False, visible=None):
+    """The data of the charts as CSV files in a ZIP; with ``copies``, the median and each copy."""
+    wanted = [(experiment, False, f"experiment_{experiment}")]
+    if copies:
+        wanted = [(experiment, True, "median")] + [(one, False, f"experiment_{one}")
+                                                   for one in copies_of(experiment, visible)]
+    written = 0
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
+        for number, together, folder in wanted:
+            for file in export.files(read(number, language, together, visible, full=True)):
+                out.writestr(f"{folder}/{file['name']}", file["text"])
+                written += 1
+    return written
+
+
 def show(data, out=print):
     state = data["status"]
     if state["computed"]:
@@ -311,16 +327,18 @@ def main(argv=None):
                                      description="Statistics of an experiment, through the SimulationShelf plugin.")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--profile", metavar="NAME")
-    parser.add_argument("command", choices=("check", "show", "compute", "copies"))
+    parser.add_argument("command", choices=("check", "show", "compute", "copies", "export"))
     parser.add_argument("experiment", nargs="?", type=int, help="experiment number, as shown by the monitor")
     parser.add_argument("--lang", choices=("en", "it"))
     parser.add_argument("--json", action="store_true", help="show: the data the app receives")
+    parser.add_argument("--output", metavar="FILE", help="export: the ZIP to write (statistics_ID.zip)")
     parser.add_argument("--force", action="store_true", help="compute: also what is up to date")
     parser.add_argument("--all", action="store_true",
-                        help="show: median over the copies of the experiment; compute: every copy")
+                        help="show: median over the copies of the experiment; compute: every copy; "
+                             "export: the median and each copy")
     parser.add_argument("--null-model", action="store_true", help="compute: also the test against chance (slow)")
     args = parser.parse_args(argv)
-    if args.command in ("show", "compute") and args.experiment is None:
+    if args.command in ("show", "compute", "export") and args.experiment is None:
         parser.error("give the experiment number")
     try:
         cfg, state = settings.load(choose_profile(args.profile))
@@ -343,6 +361,9 @@ def main(argv=None):
             single = [e for e in found if not e["group"]]
             for e in single:
                 print(f"#{e['id']}  {names[e['id']]}  [statistics: {e['stats']}]")
+        elif args.command == "export":
+            target = args.output or f"statistics_{args.experiment}.zip"
+            print(f"{export_zip(args.experiment, target, language, args.all)} CSV files in {target}")
         elif args.command == "show":
             data = read(args.experiment, language, args.all)
             print(json.dumps(data, ensure_ascii=False)) if args.json else show(data)

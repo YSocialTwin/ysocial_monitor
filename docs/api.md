@@ -83,6 +83,10 @@ Responses include experiment, group, client and model names. They leave out path
 
 Experiments with the same configuration (server, clients, population, prompts; seed, name, port and duration do not count) are copies, as in SimulationShelf. `scope=group` on the statistics of one of them (`?lang=it&scope=group`, or `"scope": "group"` in the body of the `POST`) reads or computes all of them: values are medians with the first and third quartile (minimum and maximum below 4 copies), put together by the plugin's own functions. A figure then has a `range` and a chart series `lo` and `hi`. Only the copies the caller may see are counted.
 
+## Export
+
+`GET /api/v1/experiments/<id>/export?lang=en|it` (with `&scope=group` for the copies) returns the data behind the charts at full resolution: `files`, one per chart or table, each with `name` (a path), `section`, `group`, `title` and `text` (CSV; column names are `series`, the axes, and `low`, `high` for copies). Points are neither thinned nor rounded. The same visibility rules as for the statistics apply; `available: false` with a `reason` when they cannot be read.
+
 The plugin is optional. Without it the status says `"stats": false`, the app shows no statistics, computation is refused and everything else works as before.
 
 With the [SimulationShelf](https://github.com/YSocialTwin/SimulationShelf) plugin installed in YSocial, the API also serves the statistics of each experiment: the same measures, from the same store, as the plugin's pages. `ysocial-monitor` does not compute anything of its own, and the plugin is not changed.

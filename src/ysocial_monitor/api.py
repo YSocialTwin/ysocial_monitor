@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, stats, accounts, engine as E
+from . import __version__, accounts, engine as E, export, stats
 
 API = 1
 # Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
@@ -481,6 +481,22 @@ class Handler(BaseHTTPRequestHandler):
         self.server.listed[visible] = time.monotonic(), found
         return self.reply(200, dict(api=API, available=True, experiments=found))
 
+    def export_data(self, experiment, language, copies, visible):
+        """The data of the charts at full resolution, as CSV texts."""
+        if not self.server.reading.acquire(timeout=30):
+            return self.reply(429, dict(error="busy"))
+        try:
+            read = stats.read(experiment, language, copies, visible, full=True)
+            found = export.files(read)
+        except Exception as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            return self.reply(200, dict(api=API, available=False, files=[],
+                                        reason=getattr(exc, "code", "plugin_error")))
+        finally:
+            self.server.reading.release()
+        return self.reply(200, dict(api=API, available=True, reason=None, lang=language,
+                                    status=read["status"], files=found))
+
     def statistics(self, experiment, language, copies, visible):
         answer = dict(api=API, available=True, reason=None,
                       can_compute=bool(E.CFG["stats_compute"]) and installed(),
@@ -518,6 +534,13 @@ class Handler(BaseHTTPRequestHandler):
             visible = self.visible(int(wanted[1]), allowed)
             if visible is not None:
                 self.statistics(int(wanted[1]), wanted[2] or E.CFG["language"], bool(wanted[3]), visible)
+            return
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/export(?:\?lang=(en|it))?(?:[?&]scope=(group))?",
+                              self.path)
+        if wanted:
+            visible = self.visible(int(wanted[1]), allowed)
+            if visible is not None:
+                self.export_data(int(wanted[1]), wanted[2] or E.CFG["language"], bool(wanted[3]), visible)
             return
         if self.path == "/api/v1/stats/experiments":
             return self.listing(allowed)

@@ -120,6 +120,7 @@ ysocial-stats --profile study compute 7    # compute what is missing or outdated
 ysocial-stats --profile study copies       # which experiments are copies of one configuration
 ysocial-stats --profile study compute 7 --all   # compute every copy of experiment 7
 ysocial-stats --profile study show 7 --all      # median and spread over the copies
+ysocial-stats --profile study export 7 --all    # CSV of every chart, full resolution, in statistics_7.zip
 ```
 
 `show` accepts `--lang en|it` and `--json`; `compute` accepts `--force` and `--null-model` (the slow test against chance). Results go to the plugin's own store, so YSocial shows them too. The [remote API](docs/api.md#statistics) publishes them to the Android app.

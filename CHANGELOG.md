@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.8.0
+
+- Export of the data behind the charts, at full resolution and as CSV: `ysocial-stats export ID [--all]` and `GET /api/v1/experiments/<id>/export`.
+
 ## 4.7.0
 
 - Copies of one configuration, recognised as SimulationShelf does, can be read as one: median with interquartile range (minimum and maximum below 4 copies), by the plugin's own functions. `ysocial-stats copies`, `show ID --all`, `compute ID --all`; `scope=group` and `GET /api/v1/stats/experiments` in the API.

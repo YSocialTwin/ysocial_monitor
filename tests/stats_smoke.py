@@ -3,6 +3,9 @@
 Set SIMSHELF_PLUGIN (and run with a Python that has networkx and flask) to try the real plugin too.
 """
 import json
+import zipfile
+import io
+import csv
 import os
 import sqlite3
 import sys
@@ -13,7 +16,7 @@ from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from ysocial_monitor import api, engine as E, report, settings, stats
+from ysocial_monitor import api, engine as E, report, settings, stats, export
 
 STUB = {
     "__init__.py": "__version__ = '0-stub'\n",
@@ -323,6 +326,21 @@ def main():
         assert not blocks(tested, "compute") and "Observed against chance" in [c["title"] for c in charts(tested)]
         json.dumps(tested, allow_nan=False)
 
+        # Export: every point, unrounded, one CSV per chart or table, and a ZIP from the command.
+        complete = stats.read(1, "en", full=True)
+        assert max(len(s["x"]) for c in charts(complete) for s in c["series"]) > report.LINE_POINTS
+        files = export.files(complete)
+        assert len({f["name"] for f in files}) == len(files) > 5
+        for f in files:
+            table = list(csv.reader(io.StringIO(f["text"])))
+            assert len(table) > 1 and len({len(row) for row in table}) == 1, f["name"]
+        total = next(f for f in files if f["title"] == "Total degree")
+        assert total["section"] == "network" and total["text"].startswith("series,")
+        assert export.cell("=1+1") == "'=1+1" and export.cell(-2.5) == -2.5
+        assert stats.export_zip(1, tmp / "one.zip", "en") == len(files)
+        with zipfile.ZipFile(tmp / "one.zip") as z:
+            assert all(n.startswith("experiment_1/") and n.endswith(".csv") for n in z.namelist())
+
         lines = []
         stats.show(after, lines.append)
         assert any("== Network ==" in line for line in lines)
@@ -342,6 +360,10 @@ def main():
             assert answer["available"] and not answer["can_compute"] and answer["sections"]
             assert answer["lang"] == "it" and answer["job"] is None
             call(server, "/api/v1/experiments/1/stats", "wrong" * 8, expect=401)
+            exported = call(server, "/api/v1/experiments/1/export?lang=it", token)
+            assert exported["available"] and exported["files"][0]["text"] and exported["status"]["computed"]
+            call(server, "/api/v1/experiments/1/export", "wrong" * 8, expect=401)
+            call(server, "/api/v1/experiments/7/export", token, expect=404)
             call(server, "/api/v1/experiments/7/stats", token, expect=404)
             call(server, "/api/v1/experiments/1/stats", token, {}, expect=403)
             assert call(server, "/api/v1/experiments/2/stats", token)["reason"] == "no_folder"
