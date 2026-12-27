@@ -17,7 +17,7 @@ from ysocial_monitor import api, settings, webctl
 # Like YSocial: one request at a time, simulations in sessions of their own, and everything
 # stopped when it is ended the normal way.
 FAKE = r'''
-import atexit, os, signal, subprocess, sys
+import atexit, os, signal, socketserver, subprocess, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 here = Path(__file__).parent
@@ -30,8 +30,13 @@ class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(os.environ["MARK"].encode())
     def log_message(self, *a): pass
-HTTPServer.allow_reuse_address = True
-HTTPServer(("127.0.0.1", int(sys.argv[1])), Page).serve_forever()
+class Server(HTTPServer):
+    allow_reuse_address = True
+    def server_bind(self):
+        # HTTPServer looks the machine name up here, which takes half a minute on some CI machines.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+Server(("127.0.0.1", int(sys.argv[1])), Page).serve_forever()
 '''
 
 
@@ -83,7 +88,8 @@ def run(screen):
                 old.wait(10)
             assert webctl.answers(url, 2)
             assert webctl.find(port)[0].pid != first
-            assert done["connections"]["established"] >= 1, done
+            if sys.platform == "linux":      # read from /proc
+                assert done["connections"]["established"] >= 1, done
             assert psutil.pid_exists(child) and psutil.Process(child).status() != psutil.STATUS_ZOMBIE
             assert not (root / "stopped_experiments").exists(), "the web was ended the normal way"
             assert done["how"] == ("screen ysm_test_web" if screen else "web.log"), done
