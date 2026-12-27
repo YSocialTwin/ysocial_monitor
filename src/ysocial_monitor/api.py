@@ -305,6 +305,7 @@ class Readings:
         self.guard = threading.Lock()
         self.memory = {}
         self.busy = set()
+        self.dropped = 0         # readings started before the last drop are not kept
 
     @staticmethod
     def file(key):
@@ -325,9 +326,11 @@ class Readings:
         with self.guard:
             return self.memory.setdefault(path, entry)
 
-    def put(self, key, of, raw):
+    def put(self, key, of, raw, since=None):
         path, at = self.file(key), time.time()
         with self.guard:
+            if since is not None and since != self.dropped:
+                return
             self.memory[path] = (at, set(of), raw)
         try:
             path.parent.mkdir(exist_ok=True)
@@ -344,6 +347,7 @@ class Readings:
         """Drop what speaks of any of these experiments, everything when not said."""
         touched = None if experiments is None else set(experiments)
         with self.guard:
+            self.dropped += 1
             paths = set(self.memory) | set((E.DATA / "readings").glob("*.json"))
             for path in paths:
                 entry = self.memory.get(path)
@@ -568,8 +572,9 @@ class Server(ThreadingHTTPServer):
 
     def read_again(self, key, experiment):
         of = self.copies_listed(experiment) if key[1] else {experiment}
+        since = self.readings.dropped
         raw = stats.read_raw(experiment, key[1], key[2])
-        self.readings.put(key, of, raw)
+        self.readings.put(key, of, raw, since)
         return raw
 
     def refresh_later(self, key, experiment):
@@ -601,6 +606,12 @@ class Server(ThreadingHTTPServer):
         self.readings.forget(job_members | self.copies_listed(experiment))
         if not done:
             return
+        # The icons and what can be compared are up to date too when it is said to be over.
+        with self.guard:
+            looking = self.looking
+        if looking and looking.is_alive():
+            looking.join()           # it may have looked before the end
+        self.find_copies()
         try:
             with self.reading:
                 self.read_again(self.reading_key(experiment, copies, visible if copies else None), experiment)

@@ -4,7 +4,7 @@
 
 - Computations waiting or running go on after the service restarts (`jobs.json` in the profile's state); they were lost.
 - The computation over all the copies is shown, cancelled and not asked twice from whichever copy is on screen.
-- What was last read of an experiment or of its copies is kept and sent at once, and read again in the background: the page opened from a notification no longer stays empty. A finished computation is read before it is said to be over.
+- What was last read of an experiment or of its copies is kept and sent at once, and read again in the background: the page opened from a notification no longer stays empty. A finished computation, and the list of what has statistics, are read before it is said to be over.
 - Reading the copies as one looks only at them, not at every experiment.
 - The log of the service says, copy by copy, what was computed and what was not.
 
