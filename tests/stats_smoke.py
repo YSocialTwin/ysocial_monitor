@@ -259,6 +259,38 @@ def check_kept(server, token, state):
             other.server_close()
 
 
+def check_filter_and_tables():
+    """Nothing that says where things run, or that opens something, leaves with a configuration."""
+    given = dict(api_key="sk-abcdefgh12345678", llm="gpu.example.org:11434", server_url="http://10.0.0.1/v1",
+                 database_uri="postgresql://u:pw@db/x", nested=dict(password="secret", ip="10.1.2.3"),
+                 note="see /home/someone/private/x.txt, gpu.lab.example:8000 or a@b.example\nnext", threshold=0.7)
+    text = json.dumps(stats.shown(given))
+    for secret in ("abcdefgh", "example", "10.0.0.1", "10.1.2.3", "pw@", "secret\"", "someone"):
+        assert secret not in text, (secret, text)
+    assert stats.shown(given)["threshold"] == 0.7 and "\n" in stats.shown(given)["note"]
+
+    fits = dict(total=dict(model="poisson", ks=0.1, params={}, curve=[], candidates=[
+        dict(model="poisson", params={"λ": 2.0}, aic=10.0, ks=0.1), dict(model="geometric", params={}, aic=14.0, ks=0.2)]))
+    points = [dict(x=x, users=10, edges=x, degrees=[[1, 10]], fits=fits) for x in (1, 2, 3)]
+    raw = dict(family="microblogging", population=dict(sizes=[10], distributions=[]), hourly=[dict(kind="follow", value=None)],
+               results=[dict(what="network", kind="follow", value=dict(points=points), computed=1, stale=False)])
+    network = next(s for s in report.build(raw, "it", at=2)["sections"] if s["key"] == "network")
+    blocks = network["groups"][0]["blocks"]
+    assert next(b for b in blocks if b["type"] == "instants")["at"] == 2
+    assert next(b for b in blocks if b["type"] == "table")["rows"][1][3] == "4"
+    assert next(b for b in blocks if b["type"] == "compute")["subject"] == "hourly"
+    assert any(b.get("per_agent") == 10 for b in blocks)
+
+    visibility = lambda g: dict(family="x", results=[dict(what="visibility", kind="", value=dict(
+        exposure=dict(posts=dict(totals=dict(gini_content=g, c_mean=0.1)))))])
+    found = report.sensitivity([visibility(0.5), visibility(0.75)],
+                               [{"server.seed": 1, "server.k": 1}, {"server.seed": 2, "server.k": 2}], "en")
+    tables = [b for b in found if b["type"] == "table"]
+    assert tables[0]["rows"] == [["server.k", "1", "2"]] and tables[1]["rows"][0][2] == "+0.25", tables
+    assert not any(b["type"] == "table" and b["columns"][0] == "Parameter"
+                   for b in report.sensitivity([visibility(0.5), visibility(0.75)], None, "en"))
+
+
 def charts(data):
     return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == "chart"]
 
@@ -336,6 +368,7 @@ def main():
     check_copies()
     check_logs()
     check_cancel()
+    check_filter_and_tables()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp).resolve()
         os.environ["SIMSHELF_HOME"] = str(tmp / "shelf")
@@ -366,7 +399,8 @@ def main():
 
         # Without the plugin, which is optional, nothing is offered and nothing else is touched.
         configure(stats_plugin="", stats_compute=True)
-        assert api.offered() == dict(stats=False, stats_compute=False, jobs=False, log_errors=False)
+        assert api.offered() == dict(stats=False, stats_compute=False, jobs=False, log_errors=False,
+                                     sensitivity=False, show_config=False)
         rows = [dict(id=1)]
         E.read = lambda: dict(rows=rows, t=time.time())
         bare = tmp / "bare"

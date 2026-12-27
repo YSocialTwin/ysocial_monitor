@@ -12,6 +12,7 @@ from pathlib import Path
 
 # Reading a larger database takes long: its totals are then only produced by ``compute``.
 INLINE_LIMIT = 100 * 1024 * 1024
+MAX_VIEW = 200_000      # characters of a configuration file that are shown
 
 
 def emit(value):
@@ -49,6 +50,24 @@ def subjects(family):
     if family not in ("recruiting", "instant_messaging"):
         found.append(("visibility", ""))
     return found
+
+
+def slim(value):
+    """An hourly series without the degree counts: thousands of instants would make them huge."""
+    if not value or not value.get("points"):
+        return value
+    return dict(value, points=[{k: v for k, v in point.items() if k not in ("degrees", "in_degrees", "out_degrees", "fits")}
+                               for point in value["points"]])
+
+
+def hourly_kinds(family):
+    """Networks that can also be followed hour by hour; none with a plugin too old to keep them apart."""
+    import inspect
+
+    from simshelf.metrics import store
+    if "granularity" not in inspect.signature(store.find).parameters:
+        return []
+    return [kind for what, kind in subjects(family) if what == "network"]
 
 
 def totals_kept(folder):
@@ -230,6 +249,17 @@ def group(experiments, request):
         result["results"].append(dict(what=what, kind=kind, value=value, of=len(rows), used=len(ready),
                                       computed=min(s["computed"] for _, s in ready) if ready else None,
                                       stale=any(s["stale"] for _, s in ready)))
+    for kind in hourly_kinds(result["family"]):
+        rows = [m["row"] for m in members]
+        ready = [(row, state) for row, state in zip(rows, store.find(rows, "network", kind, "hour")) if state]
+        value = None
+        if ready:
+            try:
+                value = aggregate.series([slim(store.get(row, "network", kind, "hour")) for row, _ in ready],
+                                         [compare_agents(row) for row, _ in ready])
+            except Exception as exc:
+                print(f"hourly {kind}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        result.setdefault("hourly", []).append(dict(kind=kind, value=value, of=len(rows), used=len(ready)))
     try:
         states = [null_model(m["row"]) for m in members]
         if states[0]:
@@ -286,24 +316,32 @@ def read(row, found):
         result["results"].append(dict(what=what, kind=kind, value=value,
                                       computed=state["computed"] if state else None,
                                       stale=bool(state and state["stale"])))
+    for kind in hourly_kinds(row["family"]):
+        state = store.find([row], "network", kind, "hour")[0]
+        value = slim(store.get(row, "network", kind, "hour")) if state else None
+        result.setdefault("hourly", []).append(dict(kind=kind, value=value))
     return result
 
 
-def compute(row, force, null=False):
+def compute(row, force, null=False, hourly=False):
     from simshelf.core import compare
     from simshelf.metrics import cache, store
     if hasattr(os, "nice"):
         os.nice(10)  # running simulations come first
     todo = []
-    for what, kind in subjects(row["family"]):
+    for what, kind in [] if hourly else subjects(row["family"]):
         state = store.find([row], what, kind)[0]
         if force or not state or state["stale"]:
-            todo.append((what, kind))
+            todo.append((what, kind, "day"))
+    for kind in hourly_kinds(row["family"]) if hourly else []:   # only on request: thousands of instants
+        state = store.find([row], "network", kind, "hour")[0]
+        if force or not state or state["stale"]:
+            todo.append(("network", kind, "hour"))
     if null:  # only on request: it is slow
         state = null_model(row)
         if state and state["available"] and (force or state["value"] is None or state["stale"]):
             from simshelf.metrics import nullmodel
-            todo.append(("nullmodel", str(nullmodel.PERMUTATIONS)))
+            todo.append(("nullmodel", str(nullmodel.PERMUTATIONS), "day"))
     steps, failed = len(todo) + 1, []
     last = [-1]
 
@@ -319,13 +357,46 @@ def compute(row, force, null=False):
     except Exception as exc:
         print(f"totals: {type(exc).__name__}: {exc}", file=sys.stderr)
         failed.append("totals")
-    for number, (what, kind) in enumerate(todo, 1):
+    for number, (what, kind, granularity) in enumerate(todo, 1):
         def inside(done, total, number=number):
             report((number + done / (total or 1)) / steps)
         report(number / steps)
-        if not cache.compute(row, what, kind, "day", inside):
-            failed.append(f"{what} {kind}".strip())
+        if not cache.compute(row, what, kind, granularity, inside):
+            failed.append(f"{what} {kind}".strip() + (" hourly" if granularity == "hour" else ""))
     emit(dict(done=True, failed=failed, computed=len(todo)))
+
+
+def configuration(experiments, request, mode):
+    """The parameters and the files of an experiment as the plugin lists them, or one configuration file.
+
+    The plugin masks the secrets it knows; the monitor takes out paths and addresses before answering.
+    """
+    from simshelf.adapters.mask import mask
+    from simshelf.core import compare, detail
+    row, found = locate(experiments, request["folder"])
+    if row is None:
+        return dict(error="no_folder")
+    folder = Path(row["path"])
+    listed = detail.files(folder, found)
+    if mode == "config":
+        return dict(parameters=compare._parameters_of(folder), files=listed["files"], total=listed["total"],
+                    size=listed["size"])
+    wanted = request["path"]
+    one = next((f for f in listed["files"] if f["path"] == wanted and f["kind"] == "configuration"), None)
+    path = folder / wanted
+    if one is None or not path.resolve().is_relative_to(folder.resolve()):
+        return dict(error="no_file")
+    with path.open("rb") as handle:
+        data = handle.read(MAX_VIEW + 1)
+    text = data[:MAX_VIEW].decode("utf-8", errors="replace")
+    if wanted.endswith(".json"):
+        try:
+            return dict(json=mask(json.loads(text)), truncated=False)
+        except ValueError:
+            if len(data) <= MAX_VIEW:
+                return dict(text="", truncated=False, unreadable=True)
+            return dict(text="", truncated=True, unreadable=True)     # cut JSON cannot be masked
+    return dict(text=text, truncated=len(data) > MAX_VIEW)
 
 
 def main():
@@ -345,12 +416,14 @@ def main():
         return emit(listing(experiments, request))
     if mode == "group":
         return emit(group(experiments, request))
+    if mode in ("config", "file"):
+        return emit(configuration(experiments, request, mode))
     row, found = locate(experiments, request["folder"])
     if row is None:
         return emit(dict(error="no_folder"))
     if mode == "read":
         return emit(read(row, found))
-    compute(row, request.get("force", False), request.get("null_model", False))
+    compute(row, request.get("force", False), request.get("null_model", False), request.get("hourly", False))
 
 
 if __name__ == "__main__":

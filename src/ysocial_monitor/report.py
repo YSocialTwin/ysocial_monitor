@@ -3,12 +3,40 @@
 The questions, the "how to read" notes and most sentences are those of the plugin's comparison pages. The result
 is plain data, so that any client (the app, ``ysocial-stats show``) only has to draw it.
 """
+import json
+import re
 import time
 
 LINE_POINTS = 120
 SCATTER_POINTS = 200
 
 IT = {
+    "Server": "Server", "Client": "Client", "Parameter": "Parametro", "Value": "Valore", "Measure": "Misura",
+    "What changes together with the parameters?": "Cosa cambia insieme ai parametri?",
+    "A is the reference. Each difference is the value of the other configuration minus A’s. When more than one setting differs, the effect cannot be attributed to one of them.":
+        "A è il riferimento. Ogni differenza è il valore dell'altra configurazione meno quello di A. Se cambia più di un parametro, l'effetto non si può attribuire a uno solo.",
+    "Which settings differ is not shown: it takes show_config = true on the server.":
+        "I parametri diversi non sono mostrati: serve show_config = true sul server.",
+    "{x}: no setting differs from A.": "{x}: nessun parametro diverso da A.",
+    "What differs: A and {x}": "Cosa cambia: A e {x}",
+    "{n} settings differ: the effect cannot be attributed to one.":
+        "Cambiano {n} parametri: l'effetto non si può attribuire a uno solo.",
+    "Gini of recommendations per content": "Gini delle raccomandazioni per contenuto",
+    "Contents recommended at least once (%)": "Contenuti raccomandati almeno una volta (%)",
+    "Mean C": "C medio",
+    "Users with more visible followed accounts (%)": "Utenti con seguiti più visibili (%)",
+    "No visibility statistics to compare: compute them for these configurations.":
+        "Nessuna statistica di visibilità da confrontare: calcolala per queste configurazioni.",
+    "Distributions at day {x}.": "Distribuzioni al giorno {x}.",
+    "All fitted distributions": "Tutte le distribuzioni provate",
+    "Distribution": "Distribuzione", "Parameters": "Parametri",
+    "Lower AIC is better; a difference under 2 is negligible. KS is the largest distance from the data.":
+        "AIC più basso è meglio; una differenza sotto 2 è trascurabile. KS è la distanza massima dai dati.",
+    "The network hour by hour": "La rete ora per ora",
+    "Hours are counted from the first simulated one.": "Le ore sono contate dalla prima simulata.",
+    "Hour": "Ora", "hourly": "oraria",
+    "Hour by hour is computed only on request: it is slow.": "L'andamento orario si calcola solo su richiesta: è lento.",
+    "Computed for {k} of {n} copies.": "Calcolato per {k} copie su {n}.",
     "{agree} of {of} copies agree.": "Concordano {agree} copie su {of}.",
     "Median of {n} copies, with the band from the first to the third quartile (minimum and maximum below "
     "4 copies). Each instant uses only the copies that reached it.":
@@ -313,9 +341,16 @@ def bare(keys):
     return [k for k in keys if not k.endswith((":lo", ":hi"))]
 
 
+# Values that grow with the population: they can be read per agent too.
+COUNTS = {"users", "active", "edges", "triangles", "components", "isolates", "served", "contents", "authors"}
+
+
 class Build:
     def __init__(self, language, full=False):
         self.full = full      # for export: every point, numbers as they are
+        self.agents = None
+        self.at = None        # the day whose distributions are wanted, the last when not said
+        self.unit = "Day"
         self.language = "it" if language == "it" else "en"
 
     def t(self, text, **values):
@@ -371,6 +406,8 @@ class Build:
             drawn.append(one)
         if not drawn:
             return None
+        if x_label == "Day":
+            x_label = self.unit
         return dict(type="chart", kind=kind, title=title, x_label=self.t(x_label) if x_label else "",
                     y_label=self.t(y_label) if y_label else "", log_x=log_x, log_y=log_y, series=drawn,
                     comment=comment, x_categories=x_categories, y_categories=y_categories)
@@ -384,7 +421,10 @@ class Build:
             if len(found) > 1:
                 comment = self.t("From {a} at day {d1} to {b} at day {d2}.", a=self.n(found[0][1]), d1=found[0][0],
                                  b=self.n(found[-1][1]), d2=found[-1][0])
-        return self.chart(self.t(title), series, y_label=y_label, comment=comment)
+        made = self.chart(self.t(title), series, y_label=y_label, comment=comment)
+        if made and self.agents and all(key in COUNTS for key, _ in lines):
+            made["per_agent"] = self.agents
+        return made
 
     # ---- sections ----
 
@@ -537,12 +577,53 @@ class Build:
             self.heading("Do few users hold most of the links?",
                          "Share of users with at least that many links, at the last day, on logarithmic axes. The "
                          "line is the distribution that describes the data best."),
-            self.degree("Total degree", last, "degrees", "total"),
         ]
-        if ("in_degrees" in last or "in_ccdf" in last) and kind != "match":
-            blocks += [self.degree("In-degree", last, "in_degrees", "in"),
-                       self.degree("Out-degree", last, "out_degrees", "out")]
+        chosen = last
+        if self.at is not None:
+            chosen = next((p for p in reversed(points) if p["x"] <= self.at), points[0])
+        if len(points) > 1:
+            blocks.append(dict(type="instants", min=points[0]["x"], max=last["x"], at=chosen["x"],
+                               text=self.t("Distributions at day {x}.", x=chosen["x"])))
+        directions = [("Total degree", "degrees", "total")]
+        if ("in_degrees" in chosen or "in_ccdf" in chosen) and kind != "match":
+            directions += [("In-degree", "in_degrees", "in"), ("Out-degree", "out_degrees", "out")]
+        for title, key, direction in directions:
+            blocks += [self.degree(title, chosen, key, direction), self.candidates(title, chosen, direction)]
         return blocks + self.fit_history(kind, points)
+
+    def candidates(self, title, point, direction):
+        """Every distribution tried on these degrees, best first."""
+        found = ((point.get("fits") or {}).get(direction) or {}).get("candidates")
+        if not found:
+            return None
+        best = found[0]["aic"]
+        rows = [[self.model_name(c["model"]),
+                 ", ".join(f"{name} = {self.n(value)}" for name, value in c["params"].items()),
+                 self.n(c["aic"], 1), self.n(c["aic"] - best, 1), self.n(c["ks"], 3)] for c in found]
+        return dict(type="table", title=f"{self.t('All fitted distributions')} · {self.t(title)}",
+                    columns=[self.t(c) for c in ("Distribution", "Parameters", "AIC", "ΔAIC", "KS")], rows=rows,
+                    comment=self.t("Lower AIC is better; a difference under 2 is negligible. KS is the largest "
+                                   "distance from the data."))
+
+    def hourly(self, value):
+        """The network hour by hour: only what changes over time."""
+        points = value.get("points") or []
+        if "unavailable" in value or not points:
+            return [self.note(value.get("unavailable") or "No simulated time.")]
+        for p in points:
+            for end in ("", ":lo", ":hi"):
+                share = p.get("largest_share" + end)
+                p["largest_percent" + end] = None if share is None else 100 * share
+        self.unit = "Hour"
+        try:
+            return [self.heading("The network hour by hour", "Hours are counted from the first simulated one.")] + [
+                self.over_days(title, points, [(key, title)]) for title, key in (
+                    ("Active users", "active"), ("Links", "edges"), ("Average degree", "avg_degree"),
+                    ("Density", "density"), ("Transitivity", "transitivity"), ("Reciprocity", "reciprocity"),
+                    ("Modularity", "modularity"), ("Components", "components"),
+                    ("Largest component (%)", "largest_percent"))]
+        finally:
+            self.unit = "Day"
 
     def fit_history(self, kind, points):
         directions = [("total", "Total degree")]
@@ -881,9 +962,90 @@ class Build:
         return dict(key=key, title=self.t(title), groups=out) if out else None
 
 
-def build(raw, language="en", full=False):
+# Settings that only say which run this is, as SimulationShelf leaves them out.
+IDENTITY = re.compile(r"(?i)(^|[._])(name|experiment_name|port|uid|id|database_uri|address|host|seed|namespace|folder|path)$")
+
+
+def written(value):
+    if value is None:
+        return "–"
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def configuration(parameters, language="en"):
+    """One table for the server and one for each client."""
+    b, parts = Build(language), {}
+    for key, value in parameters.items():
+        part, _, name = key.partition(".")
+        parts.setdefault(part, []).append([name or part, written(value)])
+    return [dict(type="table", title=b.t("Server") if part == "server" else part.replace("client", b.t("Client")),
+                 columns=[b.t("Parameter"), b.t("Value")], rows=rows, comment=None) for part, rows in parts.items()]
+
+
+def exposure_of(raw, content):
+    """Totals of the recommendations of one kind of content, or None."""
+    value = next((r["value"] for r in raw["results"] if r["what"] == "visibility"), None)
+    found = ((value or {}).get("exposure") or {}).get(content) or {}
+    return found.get("totals")
+
+
+def sensitivity(raws, parameters, language="en"):
+    """What changes against the first configuration, A, and how visibility moves with it."""
+    b, letters = Build(language), "ABCD"
+    blocks = [b.heading("What changes together with the parameters?",
+                        "A is the reference. Each difference is the value of the other configuration minus A’s. "
+                        "When more than one setting differs, the effect cannot be attributed to one of them.")]
+    if parameters is None:
+        blocks.append(b.note("Which settings differ is not shown: it takes show_config = true on the server."))
+    else:
+        for number, other in enumerate(parameters[1:], 1):
+            keys = [k for k in dict.fromkeys([*parameters[0], *other])
+                    if not IDENTITY.search(k) and parameters[0].get(k) != other.get(k)]
+            rows = [[k, written(parameters[0].get(k)), written(other.get(k))] for k in sorted(keys)]
+            if not rows:
+                blocks.append(dict(type="note", text=b.t("{x}: no setting differs from A.", x=letters[number])))
+                continue
+            blocks.append(dict(type="table", title=b.t("What differs: A and {x}", x=letters[number]),
+                               columns=[b.t("Parameter"), "A", letters[number]], rows=rows,
+                               comment=b.t("{n} settings differ: the effect cannot be attributed to one.",
+                                           n=len(rows)) if len(rows) > 1 else None))
+    measures = (("Gini of recommendations per content", "gini_content", 3),
+                ("Contents recommended at least once (%)", "coverage_content", 1), ("Mean C", "c_mean", 4),
+                ("Users with more visible followed accounts (%)", "gap_share", 1))
+    for content, title in (("posts", "Posts"), ("comments", "Comments")):
+        found = [exposure_of(raw, content) for raw in raws]
+        if found[0] is None or not any(found[1:]):
+            continue
+        rows = []
+        for label, key, digits in measures:
+            base = found[0].get(key)
+            row = [b.t(label), b.n(base, digits)]
+            for one in found[1:]:
+                value = (one or {}).get(key)
+                if value is None or base is None:
+                    row.append("–")
+                else:
+                    text = b.n(value - base, digits)
+                    row.append(("+" if value > base and text != "0" else "") + text)
+            rows.append(row)
+        blocks.append(dict(type="table", title=b.t(title), columns=[b.t("Measure"), "A"]
+                           + [f"Δ {letters[i]}" for i in range(1, len(raws))], rows=rows, comment=None))
+    if not any(block["type"] == "table" and block["columns"][0] == b.t("Measure") for block in blocks):
+        blocks.append(b.note("No visibility statistics to compare: compute them for these configurations."))
+    return blocks
+
+
+def agents_of(raw):
+    sizes = (raw.get("population") or {}).get("sizes") or [None]
+    return sizes[0] or (((raw.get("totals") or {}).get("run") or {}).get("agents"))
+
+
+def build(raw, language="en", full=False, at=None):
     """``raw`` is the answer of the bridge; see ``shelf_bridge.read`` and ``shelf_bridge.group``."""
     b = Build(language, full)
+    b.agents, b.at = agents_of(raw), at
     computed, missing, stale = [], [], False
     networks, visibility = [], None
     for result in raw["results"]:
@@ -899,6 +1061,17 @@ def build(raw, language="en", full=False):
             missing.append(f"{b.t('Network') + ' · ' if what == 'network' else ''}{b.t(title)} ({used}/{of})")
         if what == "network":
             networks.append((kind, title, b.network(kind, value)))
+            for one in raw.get("hourly") or []:
+                if one["kind"] != kind:
+                    continue
+                done, of = one.get("used", 1 if one["value"] else 0), one.get("of", 1)
+                if one["value"]:
+                    networks.append((f"{kind}_hour", f"{b.t(title)} · {b.t('hourly')}", b.hourly(one["value"])))
+                if done < of:
+                    text = b.t("Hour by hour is computed only on request: it is slow.")
+                    if done:
+                        text = b.t("Computed for {k} of {n} copies.", k=done, n=of) + " " + text
+                    networks[-1][2].append(dict(type="compute", subject="hourly", text=text))
         else:
             visibility = value
     shown = b.visibility(visibility, raw.get("null_model")) if visibility else None

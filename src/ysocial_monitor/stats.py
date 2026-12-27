@@ -5,6 +5,7 @@ The plugin runs under the Python of YSocial (it needs its libraries), so it is r
 """
 import argparse
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import psutil
 
-from . import __version__, engine as E, export, report, settings
+from . import __version__, engine as E, export, logs, report, settings
 
 BRIDGE = Path(__file__).with_name("shelf_bridge.py")
 READ_TIMEOUT = 120
@@ -303,6 +304,55 @@ def compute(experiment, force=False, progress=lambda value: None, null_model=Fal
     return failed
 
 
+# Settings that say where something runs: shown as hidden whatever their value looks like.
+PLACE = re.compile(r"(?i)(^|[._ ])(\w*(host|address|url|uri|endpoint|server_ip|ip)|llm|llm_v|base_url|path|folder|dir)$")
+SECRET = re.compile(r"(?i)api_?key|password|passwd|secret|(^|_)token$|^email$")
+
+
+HOSTPORT = re.compile(r"(?<![\w.-])(?:localhost|(?:[\w-]+\.)+[A-Za-z]{2,}):\d{2,5}\b")
+
+
+def shown(value, key=""):
+    """A setting or a configuration without addresses, paths, e-mails and keys."""
+    if isinstance(value, dict):
+        return {str(k): shown(v, str(k)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [shown(v, key) for v in value]
+    if isinstance(value, str) and value:
+        if SECRET.search(key):
+            return "***"
+        if PLACE.search(key):
+            return "<hidden>"
+        value = HOSTPORT.sub("<url>", value)
+        return "\n".join(logs.hide(line, None) for line in value.split("\n"))
+    return value
+
+
+def configuration(experiment):
+    """``parameters`` (name → value) and ``files`` of an experiment."""
+    python, _ = runtime()
+    raw = run(python, "config", request(folder_of(experiment)), READ_TIMEOUT)
+    if "error" in raw:
+        raise Unavailable(raw["error"], "The folder of this experiment is not on this machine.")
+    raw["parameters"] = {key: shown(value, key) for key, value in raw["parameters"].items()}
+    raw["files"] = [dict(path=f["path"], kind=f["kind"], size=f["size"], viewable=f["kind"] == "configuration")
+                    for f in raw["files"]]
+    return raw
+
+
+def configuration_file(experiment, path):
+    """One configuration file as text, filtered like the parameters."""
+    python, _ = runtime()
+    raw = run(python, "file", request(folder_of(experiment), path=path), READ_TIMEOUT)
+    if "error" in raw:
+        raise Unavailable(raw["error"], "This file cannot be shown.")
+    if "json" in raw:
+        text = json.dumps(shown(raw["json"]), indent=2, ensure_ascii=False)
+    else:
+        text = shown(raw["text"])
+    return dict(path=path, text=text, truncated=raw["truncated"], unreadable=raw.get("unreadable", False))
+
+
 def stop_when(cancel, process):
     """End a computation when asked. Results are stored one subject at a time, each in one transaction."""
     while process.poll() is None:
@@ -313,7 +363,8 @@ def stop_when(cancel, process):
 
 def compute_one(experiment, force, progress, null_model, cancel=None):
     python, _ = runtime()
-    text = request(folder_of(experiment), force=force, null_model=null_model)
+    text = request(folder_of(experiment), force=force, null_model=null_model is True,
+                   hourly=null_model == "hourly")
     result = None
     with tempfile.TemporaryFile("w+", errors="replace") as errors:  # a pipe nobody reads would fill
         process = subprocess.Popen(command(python, "compute"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,

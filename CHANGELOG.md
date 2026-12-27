@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.11.0
+
+- Statistics: the degree distributions at any day (`?at=`), every fitted distribution in a table, counts that can be read per agent, and the network hour by hour, computed only on request (`"hourly": true`).
+- Sensitivity (`GET /api/v1/stats/sensitivity`): which settings differ between configurations and how visibility changes with them.
+- Parameters and files of an experiment (`GET /api/v1/experiments/<id>/config`), with addresses, paths, e-mails and keys taken out; databases and logs are never sent. Off unless the profile says `show_config = true`.
+
 ## 4.10.1
 
 - Computations waiting or running go on after the service restarts (`jobs.json` in the profile's state); they were lost.

@@ -54,6 +54,8 @@ def rows_of(block):
         return [["label", "value", "low", "high"]] + [
             [i["label"], *((i["raw"] + [None, None])[:3] if "raw" in i else [i["value"], None, None])]
             for i in block["items"]]
+    if kind == "table":
+        return [block["columns"], *block["rows"]]
     if kind == "matrix":
         return [["before"] + [f"after_{n}" for n in range(1, len(block["rows"][0]) + 1)]] + [
             [n, *row] for n, row in enumerate(block["rows"], 1)]

@@ -31,14 +31,15 @@ SECRETS = (
 )
 
 
-def hide(text):
+def hide(text, length=LENGTH):
     text = str(text)
     host = socket.gethostname()
     for pattern, replacement in SECRETS:
         text = pattern.sub(replacement, text)
     if len(host) > 2:
         text = re.sub(rf"(?<![\w-]){re.escape(host)}(?![\w-])", "<host>", text)
-    return E.clean(text)[:LENGTH]
+    text = "".join(ch if ch.isprintable() or ch == "\t" else " " for ch in text)
+    return text[:length]
 
 
 def tail(path):

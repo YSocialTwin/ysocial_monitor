@@ -114,6 +114,12 @@ The sections follow SimulationShelf's pages for one simulation: overview, popula
 
 ## Queue of computations
 
+`&at=<day>` on the statistics gives the degree distributions of that day (the last by default). `"hourly": true` in the body of the `POST` computes the network hour by hour, which is slow and never done unasked.
+
+`GET /api/v1/stats/sensitivity?ids=1,2g,3&lang=en|it` compares two to four configurations, the first being the reference; a `g` after an id takes all its copies. The answer has `blocks` like the statistics: the settings that differ (only with `show_config`) and the differences in visibility.
+
+`GET /api/v1/experiments/<id>/config` (profile option `show_config`, off by default) gives the parameters as tables and the list of files; `GET .../config/file?path=<path>` the text of one configuration file, at most 200,000 characters. Secrets are masked, and addresses, paths and e-mails removed. The filter recognises what usually identifies them, not every private detail a prompt may contain. Databases, populations and logs are listed but never sent.
+
 `GET /api/v1/jobs` lists what waits, runs or ended lately (also from before a restart of the service), limited to the experiments the caller may see: `experiment`, `copies`, `null_model`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `progress` and, while waiting, `position`. One computation runs at a time.
 
 `POST /api/v1/experiments/<id>/stats/cancel` (with `{"scope": "group"}` for the job over the copies) drops a waiting job or stops the running one. It needs `stats_compute`, like asking. Results already stored stay.

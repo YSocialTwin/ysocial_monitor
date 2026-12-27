@@ -19,6 +19,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import urllib.parse
 import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -217,7 +218,8 @@ def offered():
     """What the status says about statistics."""
     shown = available()
     compute = shown and bool(E.CFG["stats_compute"])
-    return dict(stats=shown, stats_compute=compute, jobs=compute, log_errors=bool(E.CFG["log_errors"]))
+    return dict(stats=shown, stats_compute=compute, jobs=compute, log_errors=bool(E.CFG["log_errors"]),
+                sensitivity=shown, show_config=shown and bool(E.CFG["show_config"]))
 
 
 def status(snap, name, allowed=None, account=None):
@@ -476,7 +478,8 @@ class Jobs:
                 return None
             self.jobs.pop(key, None)     # asked again: it goes to the end of the list too
             job = self.jobs[key] = dict(state="queued", progress=0.0, failed=[], error=None,
-                                        null_model=null_model, asked=time.time(),
+                                        null_model=null_model is True, hourly=null_model == "hourly",
+                                        asked=time.time(),
                                         members=sorted(members), asked_with=(force, null_model, visible))
             self.cancels[key] = threading.Event()
             self.queue.append((key, force, null_model, visible))
@@ -822,7 +825,63 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, dict(api=API, available=True, reason=None, lang=language,
                                     status=read["status"], files=found))
 
-    def statistics(self, experiment, language, copies, visible):
+    def configuration(self, experiment, language):
+        """Parameters and files of an experiment, only when the profile allows them."""
+        answer = dict(api=API, available=True, reason=None, blocks=[], files=[], total=0, size=0)
+        if not E.CFG["show_config"]:
+            return self.reply(200, answer | dict(available=False, reason="disabled"))
+        if not self.server.reading.acquire(timeout=30):
+            return self.reply(429, dict(error="busy"))
+        try:
+            found = stats.configuration(experiment)
+            answer |= dict(blocks=report.configuration(found["parameters"], language), files=found["files"],
+                           total=found["total"], size=found["size"])
+        except stats.Unavailable as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            answer |= dict(available=False, reason=exc.code)
+        finally:
+            self.server.reading.release()
+        return self.reply(200, answer)
+
+    def configuration_file(self, experiment, path):
+        if not E.CFG["show_config"]:
+            return self.reply(403, dict(error="showing configurations is disabled (show_config)"))
+        if not self.server.reading.acquire(timeout=30):
+            return self.reply(429, dict(error="busy"))
+        try:
+            found = stats.configuration_file(experiment, path)
+        except stats.Unavailable as exc:
+            return self.reply(404, dict(error=exc.code))
+        finally:
+            self.server.reading.release()
+        return self.reply(200, dict(api=API, **found))
+
+    def sensitivity(self, wanted, language, allowed):
+        """What differs between configurations and how visibility moves with it; the first is the reference."""
+        chosen = [(int(one.rstrip("g")), one.endswith("g")) for one in wanted]
+        visible = None
+        for experiment, _ in chosen:
+            visible = self.visible(experiment, allowed)
+            if visible is None:
+                return
+        if not self.server.reading.acquire(timeout=30):
+            return self.reply(429, dict(error="busy"))
+        try:
+            raws, settings_of = [], []
+            for experiment, copies in chosen:
+                key = self.server.reading_key(experiment, copies, visible if copies else None)
+                kept = self.server.readings.get(key)
+                raws.append(kept[2] if kept else self.server.read_again(key, experiment))
+                if E.CFG["show_config"]:
+                    settings_of.append(stats.configuration(experiment)["parameters"])
+            blocks = report.sensitivity(raws, settings_of or None, language)
+        except stats.Unavailable as exc:
+            return self.reply(200, dict(api=API, available=False, reason=exc.code, blocks=[]))
+        finally:
+            self.server.reading.release()
+        return self.reply(200, dict(api=API, available=True, reason=None, blocks=blocks))
+
+    def statistics(self, experiment, language, copies, visible, at=None):
         answer = dict(api=API, available=True, reason=None,
                       can_compute=bool(E.CFG["stats_compute"]) and installed(),
                       job=self.server.jobs.state(experiment, copies), lang=language, sections=[],
@@ -836,13 +895,13 @@ class Handler(BaseHTTPRequestHandler):
             if not running and time.time() - kept[0] >= FRESH:
                 self.server.refresh_later(key, experiment)      # what is known goes now, the rest next time
             try:
-                return self.reply(200, answer | report.build(kept[2], language))
+                return self.reply(200, answer | report.build(kept[2], language, at=at))
             except (KeyError, TypeError, ValueError, AttributeError):
                 self.server.readings.forget([experiment])       # written by another version
         if not self.server.reading.acquire(timeout=30):
             return self.reply(429, dict(error="busy"))
         try:
-            answer |= report.build(self.server.read_again(key, experiment), language)
+            answer |= report.build(self.server.read_again(key, experiment), language, at=at)
         except stats.Unavailable as exc:
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             answer |= dict(available=False, reason=exc.code, can_compute=False)
@@ -858,13 +917,28 @@ class Handler(BaseHTTPRequestHandler):
         if not found:
             return
         _, allowed, account = found
-        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats(?:\?lang=(en|it))?(?:[?&]scope=(group))?",
-                              self.path)
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats(?:\?lang=(en|it))?(?:[?&]scope=(group))?"
+                              r"(?:[?&]at=(\d{1,7}))?", self.path)
         if wanted:
             visible = self.visible(int(wanted[1]), allowed)
             if visible is not None:
-                self.statistics(int(wanted[1]), wanted[2] or E.CFG["language"], bool(wanted[3]), visible)
+                self.statistics(int(wanted[1]), wanted[2] or E.CFG["language"], bool(wanted[3]), visible,
+                                None if wanted[4] is None else int(wanted[4]))
             return
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/config(?:\?lang=(en|it))?", self.path)
+        if wanted:
+            if self.visible(int(wanted[1]), allowed) is not None:
+                self.configuration(int(wanted[1]), wanted[2] or E.CFG["language"])
+            return
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/config/file\?path=([^&#]{1,600})", self.path)
+        if wanted:
+            if self.visible(int(wanted[1]), allowed) is not None:
+                self.configuration_file(int(wanted[1]), urllib.parse.unquote(wanted[2]))
+            return
+        wanted = re.fullmatch(r"/api/v1/stats/sensitivity\?ids=(\d{1,18}g?(?:,\d{1,18}g?){1,3})(?:&lang=(en|it))?",
+                              self.path)
+        if wanted:
+            return self.sensitivity(wanted[1].split(","), wanted[2] or E.CFG["language"], allowed)
         wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/export(?:\?lang=(en|it))?(?:[?&]scope=(group))?",
                               self.path)
         if wanted:
@@ -911,6 +985,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             body = json.loads(self.rfile.read(length) or b"{}")
             force, null_model = body.get("force") is True, body.get("null_model") is True
+            if body.get("hourly") is True:
+                null_model = "hourly"      # one kind of slow computation at a time
             copies = body.get("scope") == "group"
         except (ValueError, AttributeError):
             return self.reply(400, dict(error="bad request"))
