@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.10.0
+
+- Two remedies for a YSocial web interface that stopped answering, asked from the app (`web_restart = true`): close the stuck connections of its port, or restart its process alone, leaving the simulations running. Both work through systemd units written by `web-restart --units`; the API itself runs nothing.
+- Command `ysocial-monitor web-restart` to do the restart from the server.
+
 ## 4.9.0
 
 - The computations asked through the API are listed (`GET /api/v1/jobs`) and can be cancelled, waiting or running (`POST /api/v1/experiments/<id>/stats/cancel`).

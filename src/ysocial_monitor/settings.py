@@ -16,7 +16,7 @@ DEFAULTS = dict(
     web_url="", web_timeout=10, restart_alert=3,
     api_host="127.0.0.1", api_port=8765, api_tls_cert="", api_tls_key="", api_login=False, api_token_days=90,
     stats_plugin="", stats_python="", stats_compute=False,
-    log_errors=False,
+    log_errors=False, web_restart=False,
 )
 
 def root(var, fallback):
@@ -92,6 +92,8 @@ def validate(values):
         u = urlsplit(cfg["web_url"])
         if u.scheme not in ("http","https") or not u.hostname or u.username is not None or u.query or u.fragment:
             raise ValueError("web_url must be a plain http(s) address without credentials or query")
+    if cfg["web_restart"] and not cfg["web_url"]:
+        raise ValueError("web_restart needs web_url")
     if cfg["ollama_url"]:
         u = urlsplit(cfg["ollama_url"])
         if (u.scheme != "http" or u.hostname not in ("127.0.0.1","::1")

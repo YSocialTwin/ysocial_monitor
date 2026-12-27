@@ -48,7 +48,7 @@ def run():
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--profile", default="default", metavar="NAME")
     parser.add_argument("command", nargs="?", default="run",
-                        choices=("init","check","run","collect","sample","attach","snapshot","profiles","serve","token","cert"))
+                        choices=("init","check","run","collect","sample","attach","snapshot","profiles","serve","token","cert","web-restart"))
     parser.add_argument("action", nargs="?", choices=("add","list","revoke"), help="for token")
     parser.add_argument("name", nargs="?", help="token name")
     parser.add_argument("--user", metavar="EMAIL", help="token add: limit the token to this YSocial account")
@@ -58,6 +58,8 @@ def run():
     parser.add_argument("--format", choices=("text","csv","json"), default="text")
     parser.add_argument("--once", action="store_true", help="alias for snapshot")
     parser.add_argument("--cached", action="store_true", help="only use the saved sample")
+    parser.add_argument("--requested", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--units", metavar="FOLDER", help="web-restart: write the systemd units for the app")
     args = parser.parse_args()
     cmd = "snapshot" if args.once else args.command
     if args.database and cmd != "init":
@@ -93,6 +95,13 @@ def run():
     if cmd == "token":
         from . import api
         return api.manage_tokens(state, args.action, args.name, args.user)
+    if cmd == "web-restart":
+        from . import webctl
+        if args.units:
+            if not cfg["web_url"]:
+                raise ValueError("Set web_url in the profile first")
+            return webctl.units(args.profile, cfg["web_url"], state, settings.absolute(args.units))
+        return webctl.perform(cfg, state, args.requested)
     if cmd == "serve":
         from . import api
         settings.validate({"api_host": args.host or cfg["api_host"],

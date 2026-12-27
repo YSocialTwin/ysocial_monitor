@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, accounts, engine as E, export, logs, stats
+from . import __version__, accounts, engine as E, export, logs, stats, webctl
 
 API = 1
 # Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
@@ -153,6 +153,18 @@ def login(state, email, password, device, days):
             hash=digest(token), created=now, expires=expires, user=account["id"], email=account["email"],
             mark=accounts.mark(account["password"]))
     return dict(api=API, token=token, expires=expires, user=dict(name=account["username"], role=account["role"]))
+
+
+def may_restart(account):
+    """Who holds a token made on the server, or an administrator: not a researcher."""
+    return account is None or account["role"] == "admin"
+
+
+def web_control(server):
+    """The two remedies for a web interface that stopped answering, and how the last try of each went."""
+    ready = webctl.ready(server.name)
+    return dict(unstick=webctl.unstuck(server.state) | dict(ready=ready["unstick"]),
+                restart=webctl.status(server.state) | dict(ready=ready["restart"]))
 
 
 # ---- payloads: an explicit list of fields, so nothing else leaks ----
@@ -664,7 +676,10 @@ class Handler(BaseHTTPRequestHandler):
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             return self.reply(503, dict(error="no sample available: is the collector running?"))
         if match[2] is None:
-            return self.reply(200, status(snap, self.server.name, allowed, account))
+            answer = status(snap, self.server.name, allowed, account)
+            if E.CFG["web_restart"] and may_restart(account):
+                answer["web_control"] = web_control(self.server)
+            return self.reply(200, answer)
         for e in snap["rows"]:
             if e["id"] == int(match[2]) and (allowed is None or e["id"] in allowed):
                 return self.reply(200, dict(api=API, timestamp=snap["t"], experiment=experiment(e, full=True)))
@@ -696,7 +711,26 @@ class Handler(BaseHTTPRequestHandler):
         print(f"ysocial-monitor api: statistics of experiment {experiment} asked by {E.clean(found[0])}", flush=True)
         return self.reply(202, dict(api=API, job=job))
 
+    def web_remedy(self, kind):
+        found = self.caller()
+        if not found:
+            return
+        if not E.CFG["web_restart"]:
+            return self.reply(403, dict(error="acting on the web interface is disabled (web_restart)"))
+        if not may_restart(found[2]):
+            return self.reply(403, dict(error="only an administrator can act on the web interface"))
+        by = E.clean(found[0])
+        done = (webctl.ask(self.server.state, by) if kind == "restart"
+                else webctl.unstick(E.CFG["web_url"], self.server.state, by))
+        if not done:
+            return self.reply(409, dict(error="already going on, or just done"))
+        print(f"ysocial-monitor api: web {kind} asked by {by}", flush=True)
+        return self.reply(202, dict(api=API, web_control=web_control(self.server)))
+
     def do_POST(self):
+        wanted = re.fullmatch(r"/api/v1/web/(restart|unstick)", self.path)
+        if wanted:
+            return self.web_remedy(wanted[1])
         wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/stats/cancel", self.path)
         if wanted:
             return self.cancel_statistics(int(wanted[1]))

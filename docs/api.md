@@ -121,3 +121,14 @@ The sections follow SimulationShelf's pages for one simulation: overview, popula
 ## Errors from the logs
 
 Off by default: add `log_errors = true` to the profile and restart the service. `GET /api/v1/experiments/<id>/errors` then returns up to 20 recent error lines from the `.log` files of the experiment's folder (`file`, `time`, `level`, `text`, `count`). Absolute paths are cut to the file name; addresses, e-mail addresses, keys, tokens and the host name are replaced. The filter cannot recognise everything: an error message may quote text a simulation handled, so enable it only if the people who can sign in may read that.
+
+## Acting on the web interface
+
+With `web_restart = true`, the status of an administrator (or of a token made on the server) has `web_control`:
+
+    {"unstick": {"ready": true, "state": "idle", "asked": null, "finished": null, "connections": null},
+     "restart": {"ready": true, "state": "idle", "asked": null, "finished": null, "code": null, "connections": null}}
+
+`ready` says that the systemd unit is watching. States of `unstick`: `idle`, `running`, `done` (the web answers), `still_stuck`, `not_picked_up`. States of `restart`: `idle`, `asked`, `running`, `done`, `failed` (`code`: `stuck`, `unknown`, `port_taken`, `no_answer`, `busy`, `error`), `not_picked_up`. `connections` counts those of the web port before acting: `established`, `close_wait`, `waiting`.
+
+- `POST /api/v1/web/unstick` and `POST /api/v1/web/restart`, no body: 202 with `web_control`; 403 if disabled or not an administrator; 409 if already going on or just done.

@@ -509,6 +509,12 @@ def sample(d):
         if web:
             d.execute('insert into web values(?,?,?)',(t,web['ms'],int(web['ok'])))
             seen=d.execute('select ms,ok from web where t>=? order by t',(t-3600,)).fetchall()
+            if web['ok'] and CFG['web_restart']:
+                try:
+                    from . import webctl
+                    webctl.remember(DATA, webctl.port_of(CFG['web_url']))
+                except Exception as exc:     # a convenience: sampling goes on without it
+                    print('ysocial-monitor:', clean(exc), file=sys.stderr)
             web.update(checks=len(seen),failures=sum(not ok for _,ok in seen),trend=[ms for ms,ok in seen if ms is not None])
             if not web['ok']:
                 alerts.append('Interfaccia web non risponde')

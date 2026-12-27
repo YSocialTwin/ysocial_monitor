@@ -154,6 +154,27 @@ To upgrade them, together with the monitor, use [`ysocial-update`](#updating).
 
 Without `--apply`, archive, cleanup and restore move and delete nothing. Without an ID, archive and cleanup act on every eligible experiment.
 
+## When the web interface stops answering
+
+YSocial on Linux serves one request at a time unless it is started with `YSOCIAL_THREADED=1`: a single connection left half way, for instance by a VPN that drops, stops the whole interface. With `web_url` and `web_restart = true` in the profile, an administrator can act from the app:
+
+1. **Close the connections**: the established connections of the web port are closed with `ss -K`; the process is not touched.
+2. **Restart**: the web process alone is killed (never stopped the normal way, which would stop every experiment too) and started again with the same command, folder, environment and Screen session name.
+
+Closing connections needs root, so a systemd unit does that and only that: its command is the system's `ss` with a fixed port. The restart runs as your user. Write the units and install them once:
+
+    ysocial-monitor --profile lab web-restart --units ~/ysocial-web-units
+    # read them, then run the two sudo lines the command prints
+
+After the units are installed, restart the API service. From the server, `ysocial-monitor --profile lab web-restart` does the restart by hand.
+
+Limits:
+
+- `web_url` must point to the web process itself, not to a reverse proxy.
+- Linux with systemd. On macOS only the command works.
+- The simulations go on, but the restarted web interface may not watch over the processes started by the previous one (its watchdog keeps them in memory).
+- To restart a web interface that is no longer there at all, the monitor keeps how it was started, environment included, in a private file (`web-launch.json`, mode 0600) of the profile state.
+
 ## Configuration
 
 `init` writes a profile and refuses to overwrite one. Without `--database` it looks in `$YSOCIAL_HOME` if set, otherwise in the working directory and `~/YSocial`, for `y_web/db/dashboard.db`, `db/dashboard.db` or `dashboard.db`.
@@ -181,6 +202,7 @@ Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honored. All options, with t
 | `restart_alert` | Alert after this many restarts of one run within an hour |
 | `stats_plugin`, `stats_python`, `stats_compute` | [Statistics](docs/api.md#statistics): where the plugin and its Python are, and whether the app may ask for computation |
 | `log_errors` | [Errors from the logs](docs/api.md#errors-from-the-logs) in the app, filtered; off by default |
+| `web_restart` | Let an administrator close the stuck connections of the web interface, or restart it, from the app; needs `web_url` and the units of `web-restart --units`; off by default |
 | `web_url`, `web_timeout` | Optional check that a YSocial page answers, e.g. `"http://127.0.0.1:8080/"`; off by default |
 | `api_host`, `api_port`, `api_tls_cert`, `api_tls_key` | Address and optional TLS of the [remote API](docs/api.md) |
 | `api_login`, `api_token_days` | [Sign-in with YSocial accounts](docs/api.md#password-login), HTTPS only; off by default |
