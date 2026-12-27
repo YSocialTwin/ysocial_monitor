@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import tempfile
 import os
 import re
 import secrets
@@ -22,7 +23,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, accounts, engine as E, export, logs, stats, webctl
+from . import __version__, accounts, engine as E, export, logs, stats, webctl, report
 
 API = 1
 # Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
@@ -292,6 +293,73 @@ def available():
     return _available["value"]
 
 
+FRESH = 60              # seconds a reading is sent without looking again
+KEPT_READINGS = 100
+KEPT_JOBS = 20          # finished ones remembered across restarts
+
+
+class Readings:
+    """What was last read of an experiment or of a set of copies: shown at once, also after a restart."""
+
+    def __init__(self):
+        self.guard = threading.Lock()
+        self.memory = {}
+        self.busy = set()
+
+    @staticmethod
+    def file(key):
+        text = json.dumps([str(E.EXP), str(E.CFG["stats_plugin"]), key[0], key[1], sorted(key[2] or ())])
+        return E.DATA / "readings" / f"{hashlib.sha1(text.encode()).hexdigest()}.json"
+
+    def get(self, key):
+        """``(when, experiments it speaks of, raw)`` or None."""
+        path = self.file(key)
+        with self.guard:
+            if path in self.memory:
+                return self.memory[path]
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            entry = (saved["at"], set(saved["of"]), saved["raw"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        with self.guard:
+            return self.memory.setdefault(path, entry)
+
+    def put(self, key, of, raw):
+        path, at = self.file(key), time.time()
+        with self.guard:
+            self.memory[path] = (at, set(of), raw)
+        try:
+            path.parent.mkdir(exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="writing")
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                json.dump(dict(at=at, of=sorted(of), raw=raw), out)
+            os.replace(temporary, path)
+            for old in sorted(path.parent.glob("*.json"), key=lambda p: p.stat().st_mtime)[:-KEPT_READINGS]:
+                old.unlink()
+        except (OSError, TypeError, ValueError):
+            pass                # who cannot write there reads again after a restart
+
+    def forget(self, experiments=None):
+        """Drop what speaks of any of these experiments, everything when not said."""
+        touched = None if experiments is None else set(experiments)
+        with self.guard:
+            paths = set(self.memory) | set((E.DATA / "readings").glob("*.json"))
+            for path in paths:
+                entry = self.memory.get(path)
+                if entry is None and touched is not None:
+                    try:
+                        entry = (0, set(json.loads(path.read_text(encoding="utf-8"))["of"]), None)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        entry = None
+                if touched is None or entry is None or entry[1] & touched:
+                    self.memory.pop(path, None)
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
+
+
 class Jobs:
     """Computations asked through the API: one at a time, so that simulations keep the machine."""
 
@@ -301,56 +369,116 @@ class Jobs:
         self.cancels = {}
         self.queue = []
         self.worker = None
-        self.finished = lambda: None
+        self.finished = lambda key, visible, done: None
+        self.persist = False      # the server's jobs are kept on disk
+
+    @staticmethod
+    def public(job):
+        return {name: value for name, value in job.items() if name not in ("members", "tries", "asked_with")}
+
+    def find(self, experiment, copies):
+        """The key of the job of this experiment; one of its copies may have asked for all of them."""
+        found = [key for key, job in self.jobs.items() if key == (experiment, copies)
+                 or (copies and key[1] and experiment in job.get("members", ()))]
+        return max(found, key=lambda k: (self.jobs[k]["state"] in ("queued", "running"), self.jobs[k]["asked"]),
+                   default=None)
 
     def state(self, experiment, copies=False):
         with self.guard:
-            job = self.jobs.get((experiment, copies))
-            return dict(job) if job else None
+            key = self.find(experiment, copies)
+            return self.public(self.jobs[key]) if key else None
+
+    def save(self):
+        """Call with the guard held: what waits or runs goes on after a restart of the service."""
+        if not self.persist:
+            return
+        waiting = {key: rest for key, *rest in self.queue}
+        ended = [k for k, j in self.jobs.items() if j["state"] not in ("queued", "running")]
+        for key in sorted(ended, key=lambda k: self.jobs[k]["asked"])[:-KEPT_JOBS]:
+            del self.jobs[key]
+        order = [key for key, *_ in self.queue]
+        order = [k for k in self.jobs if k not in order] + order
+        kept = []
+        for key in order:
+            job = self.jobs[key]
+            force, null_model, visible = waiting.get(key) or job.get("asked_with") or (False, False, None)
+            kept.append(dict(experiment=key[0], copies=key[1], job={n: v for n, v in job.items() if n != "asked_with"},
+                             force=force, null_model=null_model,
+                             visible=None if visible is None else sorted(visible)))
+        stats.write_state("jobs.json", dict(of=str(E.EXP), jobs=kept))
+
+    def restore(self):
+        try:
+            saved = json.loads((E.DATA / "jobs.json").read_text(encoding="utf-8"))
+            kept = saved["jobs"] if saved["of"] == str(E.EXP) else []
+            with self.guard:
+                for one in kept:
+                    key, job = (one["experiment"], one["copies"]), dict(one["job"])
+                    visible = None if one["visible"] is None else frozenset(one["visible"])
+                    if job["state"] in ("queued", "running"):
+                        job["tries"] = job.get("tries", 0) + (job["state"] == "running")
+                        if job["tries"] > 2:      # it may be what takes the service down
+                            job.update(state="failed", error="interrupted")
+                        else:
+                            job.update(state="queued", progress=0.0,
+                                       asked_with=(one["force"], one["null_model"], visible))
+                            self.cancels[key] = threading.Event()
+                            self.queue.append((key, one["force"], one["null_model"], visible))
+                    self.jobs[key] = job
+                self.start()
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def start(self):
+        if self.queue and not self.worker:
+            self.worker = threading.Thread(target=self.work, daemon=True)
+            self.worker.start()
 
     def all(self):
         """Every job since the service started, those waiting in the order they will run."""
         with self.guard:
             waiting = {key: n + 1 for n, (key, *_) in enumerate(self.queue)}
-            return [dict(job, experiment=key[0], copies=key[1], position=waiting.get(key))
+            return [dict(self.public(job), experiment=key[0], copies=key[1], position=waiting.get(key))
                     for key, job in self.jobs.items()]
 
     def cancel(self, experiment, copies=False):
         """Drop a waiting job or stop the running one; None when there is nothing to stop."""
-        key = (experiment, copies)
         with self.guard:
+            key = self.find(experiment, copies)
             job = self.jobs.get(key)
             if not job or job["state"] not in ("queued", "running"):
                 return None
             if job["state"] == "queued":
                 self.queue = [item for item in self.queue if item[0] != key]
                 job["state"] = "cancelled"
+                self.save()
             else:
                 self.cancels[key].set()     # the worker says when it has stopped
-            return dict(job)
+            return self.public(job)
 
     def active(self):
         with self.guard:
             return any(job["state"] in ("queued", "running") for job in self.jobs.values())
 
-    def submit(self, experiment, force=False, null_model=False, copies=False, visible=None):
+    def submit(self, experiment, force=False, null_model=False, copies=False, visible=None, members=()):
         """The job of this experiment, new unless one is on its way; None when too many are waiting."""
-        key = (experiment, copies)
         with self.guard:
+            key = self.find(experiment, copies)
             job = self.jobs.get(key)
             if job and job["state"] in ("queued", "running"):
-                return dict(job)
+                return self.public(job)
+            key = (experiment, copies)
             if len(self.queue) >= MAX_JOBS:
                 return None
             self.jobs.pop(key, None)     # asked again: it goes to the end of the list too
             job = self.jobs[key] = dict(state="queued", progress=0.0, failed=[], error=None,
-                                        null_model=null_model, asked=time.time())
+                                        null_model=null_model, asked=time.time(),
+                                        members=sorted(members), asked_with=(force, null_model, visible))
             self.cancels[key] = threading.Event()
             self.queue.append((key, force, null_model, visible))
-            if not self.worker:
-                self.worker = threading.Thread(target=self.work, daemon=True)
-                self.worker.start()
-            return dict(job)
+            self.save()
+            self.start()
+            return self.public(job)
 
     def update(self, key, **values):
         with self.guard:
@@ -365,18 +493,29 @@ class Jobs:
                 key, force, null_model, visible = self.queue.pop(0)
                 self.jobs[key]["state"] = "running"
                 cancel = self.cancels[key]
+                self.save()
+
+            def members(ids, key=key):
+                self.update(key, members=list(ids))
+                with self.guard:
+                    self.save()
             try:
                 failed = stats.compute(key[0], force, lambda v: self.update(key, progress=v), null_model,
-                                       key[1], visible, cancel)
-                self.finished()
+                                       key[1], visible, cancel, members)
+                print(f"ysocial-monitor api: statistics of experiment {key[0]}{' and its copies' if key[1] else ''}"
+                      f" finished" + (f", not computed: {', '.join(failed)}" if failed else ""), flush=True)
+                # Read before it is said to be over, so that who is told finds the page ready.
+                self.finished(key, visible, True)
                 self.update(key, state="done", progress=1.0, failed=failed)
             except stats.Cancelled:
-                self.finished()
+                self.finished(key, visible, False)
                 self.update(key, state="cancelled")
             except Exception as exc:
                 print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
-                self.finished()
+                self.finished(key, visible, False)
                 self.update(key, state="failed", error=getattr(exc, "code", "plugin_error"))
+            with self.guard:
+                self.save()
 
 
 # ---- server ----
@@ -400,14 +539,73 @@ class Server(ThreadingHTTPServer):
         self.failures = {}
         self.guard = threading.Lock()
         self.jobs = Jobs()
-        self.jobs.finished = self.forget_listing
+        self.jobs.finished = self.computed
+        self.jobs.persist = True
         self.reading = threading.BoundedSemaphore(2)     # each read is a process of its own
-        self.last_read = {}      # (experiment, language, copies, visible): what was read last
+        self.readings = Readings()
         # (when, statistics stored and copies of every experiment, how many configurations are left to read)
         saved = stats.saved_listing()
         self.listed = (0, saved, 0) if saved is not None else None
         self.looking = None      # the thread that is finding them out
         super().__init__((host, port), Handler)
+        if E.CFG["stats_compute"]:
+            self.jobs.restore()
+
+    def copies_listed(self, experiment):
+        """The experiment and its copies as last found, without looking again."""
+        found = self.listed[1] if self.listed else None
+        group = next((e["group"] for e in found or () if e["id"] == experiment), None)
+        return {experiment} | {e["id"] for e in found or () if group and e["group"] == group}
+
+    def reading_key(self, experiment, copies, visible):
+        """Any of the copies asks for the same reading of all of them."""
+        if not copies:
+            return experiment, False, None
+        members = self.copies_listed(experiment)
+        if visible is not None:
+            members = (members & set(visible)) | {experiment}
+        return min(members), True, visible
+
+    def read_again(self, key, experiment):
+        of = self.copies_listed(experiment) if key[1] else {experiment}
+        raw = stats.read_raw(experiment, key[1], key[2])
+        self.readings.put(key, of, raw)
+        return raw
+
+    def refresh_later(self, key, experiment):
+        mark = str(self.readings.file(key))
+        with self.readings.guard:
+            if mark in self.readings.busy:
+                return
+            self.readings.busy.add(mark)
+
+        def run():
+            try:
+                with self.reading:
+                    self.read_again(key, experiment)
+            except stats.Unavailable as exc:
+                print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+                if exc.code in ("no_experiment", "no_folder"):
+                    self.readings.forget([experiment])
+            except Exception as exc:
+                print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            finally:
+                with self.readings.guard:
+                    self.readings.busy.discard(mark)
+        threading.Thread(target=run, daemon=True).start()
+
+    def computed(self, key, visible, done):
+        experiment, copies = key
+        job_members = set(self.jobs.jobs.get(key, {}).get("members", ()))
+        self.forget_listing()
+        self.readings.forget(job_members | self.copies_listed(experiment))
+        if not done:
+            return
+        try:
+            with self.reading:
+                self.read_again(self.reading_key(experiment, copies, visible if copies else None), experiment)
+        except Exception as exc:     # it is read when asked
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
 
     def forget_listing(self):
         """What was found is still sent, and looked at again soon."""
@@ -620,15 +818,20 @@ class Handler(BaseHTTPRequestHandler):
                       status=dict(computed=None, stale=False, missing=[]))
         # While a computation runs the app asks every few seconds only to follow it: reading again would
         # start a Python each time, on a machine already busy, so the last reading is sent with the job.
-        key = (experiment, language, copies, visible if copies else None)
-        if answer["job"] and answer["job"]["state"] in ("queued", "running") and key in self.server.last_read:
-            return self.reply(200, answer | self.server.last_read[key])
+        key = self.server.reading_key(experiment, copies, visible if copies else None)
+        kept = self.server.readings.get(key)
+        if kept:
+            running = answer["job"] and answer["job"]["state"] in ("queued", "running")
+            if not running and time.time() - kept[0] >= FRESH:
+                self.server.refresh_later(key, experiment)      # what is known goes now, the rest next time
+            try:
+                return self.reply(200, answer | report.build(kept[2], language))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                self.server.readings.forget([experiment])       # written by another version
         if not self.server.reading.acquire(timeout=30):
             return self.reply(429, dict(error="busy"))
         try:
-            read = stats.read(experiment, language, copies, visible)
-            self.server.last_read[key] = read
-            answer |= read
+            answer |= report.build(self.server.read_again(key, experiment), language)
         except stats.Unavailable as exc:
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             answer |= dict(available=False, reason=exc.code, can_compute=False)
@@ -705,7 +908,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not installed():
             return self.reply(404, dict(error="statistics are not available on this server"))
-        job = self.server.jobs.submit(experiment, force, null_model, copies, visible)
+        job = self.server.jobs.submit(experiment, force, null_model, copies, visible,
+                                      self.server.copies_listed(experiment) if copies else ())
         if job is None:
             return self.reply(429, dict(error="too many computations waiting"))
         print(f"ysocial-monitor api: statistics of experiment {experiment} asked by {E.clean(found[0])}", flush=True)

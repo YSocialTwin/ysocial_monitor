@@ -206,6 +206,59 @@ def check_copies():
     assert degrees["series"][0]["y"] == [1.0, .5]
 
 
+def check_kept(server, token, state):
+    """Readings and computations outlive the service; a copy asked for all of them is found from any."""
+    from threading import Event
+    real_read, real_compute, finish, asked = stats.read_raw, stats.compute, Event(), []
+
+    def compute(experiment, force, progress, null_model, copies, visible, cancel, found):
+        asked.append(experiment)
+        found([1, 2])
+        finish.wait(30)
+        return ["#2 plugin_error"]
+
+    other = None
+    try:
+        # What was read once is sent again without the plugin, by this service and by the next one.
+        call(server, "/api/v1/experiments/1/stats?lang=it", token)
+        stats.read_raw = lambda *args: (_ for _ in ()).throw(AssertionError("read again"))
+        assert call(server, "/api/v1/experiments/1/stats?lang=en", token)["sections"]
+        server.readings.memory.clear()
+        assert call(server, "/api/v1/experiments/1/stats", token)["sections"]
+        stats.read_raw = real_read
+
+        stats.compute = compute
+        call(server, "/api/v1/experiments/1/stats", token, {"scope": "group"}, expect=202)
+        for _ in range(200):
+            if server.jobs.find(2, True) and server.jobs.state(2, True)["state"] == "running":
+                break
+            time.sleep(0.1)
+        seen = server.jobs.state(2, True)
+        assert seen and seen["state"] == "running" and "members" not in seen and "asked_with" not in seen
+        assert server.jobs.submit(2, copies=True)["state"] == "running" and not server.jobs.queue
+
+        # A service started while it runs takes it up again.
+        asked.clear()
+        other = api.Server("127.0.0.1", 0, server.state, name="demo")
+        for _ in range(200):
+            if asked:
+                break
+            time.sleep(0.1)
+        assert asked == [1] and other.jobs.state(2, True)["state"] == "running"
+        finish.set()
+        for jobs in (server.jobs, other.jobs):
+            for _ in range(200):
+                if jobs.state(1, True)["state"] == "done":
+                    break
+                time.sleep(0.1)
+            assert jobs.state(2, True)["failed"] == ["#2 plugin_error"]
+    finally:
+        finish.set()
+        stats.read_raw, stats.compute = real_read, real_compute
+        if other:
+            other.server_close()
+
+
 def charts(data):
     return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == "chart"]
 
@@ -249,7 +302,7 @@ def check_cancel():
     process.wait(timeout=10)
     real, started = stats.compute, Event()
 
-    def slow(experiment, force, progress, null_model, copies, visible, cancel):
+    def slow(experiment, force, progress, null_model, copies, visible, cancel, found):
         started.set()
         if cancel.wait(30):
             raise stats.Cancelled
@@ -480,8 +533,8 @@ def main():
 
             # While a computation runs, following it does not read through the plugin again.
             from threading import Event
-            real_read, real_compute, reads, finish = stats.read, stats.compute, [], Event()
-            stats.read = lambda *args: reads.append(args) or real_read(*args)
+            real_read, real_compute, reads, finish = stats.read_raw, stats.compute, [], Event()
+            stats.read_raw = lambda *args: reads.append(args) or real_read(*args)
             stats.compute = lambda *args: finish.wait(30) and []
             try:
                 call(server, "/api/v1/experiments/1/stats", token, {"force": True}, expect=202)
@@ -497,10 +550,13 @@ def main():
                 assert reads      # read afresh once it is over
             finally:
                 finish.set()
-                stats.read, stats.compute = real_read, real_compute
+                stats.read_raw, stats.compute = real_read, real_compute
+
+            check_kept(server, token, tmp / "state")
 
             # A plugin without the newer functions still gives everything else.
             (tmp / "plugin/simshelf/metrics/nullmodel.py").unlink()
+            server.readings.forget()
             older = call(server, "/api/v1/experiments/1/stats", token)
             assert older["sections"] and not blocks(older, "compute")
         finally:

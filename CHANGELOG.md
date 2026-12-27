@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.10.1
+
+- Computations waiting or running go on after the service restarts (`jobs.json` in the profile's state); they were lost.
+- The computation over all the copies is shown, cancelled and not asked twice from whichever copy is on screen.
+- What was last read of an experiment or of its copies is kept and sent at once, and read again in the background: the page opened from a notification no longer stays empty. A finished computation is read before it is said to be over.
+- Reading the copies as one looks only at them, not at every experiment.
+- The log of the service says, copy by copy, what was computed and what was not.
+
 ## 4.10.0
 
 - Two remedies for a YSocial web interface that stopped answering, asked from the app (`web_restart = true`): close the stuck connections of its port, or restart its process alone, leaving the simulations running. Both work through systemd units written by `web-restart --units`; the API itself runs nothing.

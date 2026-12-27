@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 from collections import Counter
 from contextlib import closing
@@ -264,6 +265,11 @@ def copies_of(experiment, visible=None):
 
 def read(experiment, language="en", copies=False, visible=None, full=False):
     """One experiment or, with ``copies``, the median and spread over all the copies of its configuration."""
+    return report.build(read_raw(experiment, copies, visible), language, full)
+
+
+def read_raw(experiment, copies=False, visible=None):
+    """What ``read`` is built from, the same in every language."""
     python, _ = runtime()
     if copies:
         raw = run(python, "group", copies_request(visible, experiment=experiment), READ_TIMEOUT)
@@ -271,23 +277,28 @@ def read(experiment, language="en", copies=False, visible=None, full=False):
         raw = run(python, "read", request(folder_of(experiment)), READ_TIMEOUT)
     if "error" in raw:
         raise Unavailable(raw["error"], "The folder of this experiment is not on this machine.")
-    return report.build(raw, language, full)
+    return raw
 
 
 def compute(experiment, force=False, progress=lambda value: None, null_model=False, copies=False, visible=None,
-            cancel=None):
+            cancel=None, found_copies=lambda ids: None):
     """Fill what is missing or outdated; returns the subjects that could not be read."""
     wanted = copies_of(experiment, visible) if copies else [experiment]
+    found_copies(wanted)
     failed = []
     for number, one in enumerate(wanted):
         if cancel and cancel.is_set():
             raise Cancelled
+        started = time.monotonic()
         try:
             found = compute_one(one, force, lambda v, n=number: progress((n + v) / len(wanted)), null_model, cancel)
         except Unavailable as exc:
             if not copies:
                 raise
+            print(f"statistics of #{one}: {E.clean(exc)}", file=sys.stderr, flush=True)
             found = [exc.code]      # one broken copy does not stop the others
+        print(f"statistics of #{one} ({number + 1}/{len(wanted)}): {round(time.monotonic() - started)} s"
+              + (f", not computed: {', '.join(found)}" if found else ""), file=sys.stderr, flush=True)
         failed += [f"#{one} {name}" if copies else name for name in found]
     return failed
 

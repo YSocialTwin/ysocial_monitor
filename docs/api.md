@@ -114,7 +114,7 @@ The sections follow SimulationShelf's pages for one simulation: overview, popula
 
 ## Queue of computations
 
-`GET /api/v1/jobs` lists what was asked since the service started, limited to the experiments the caller may see: `experiment`, `copies`, `null_model`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `progress` and, while waiting, `position`. One computation runs at a time.
+`GET /api/v1/jobs` lists what waits, runs or ended lately (also from before a restart of the service), limited to the experiments the caller may see: `experiment`, `copies`, `null_model`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `progress` and, while waiting, `position`. One computation runs at a time.
 
 `POST /api/v1/experiments/<id>/stats/cancel` (with `{"scope": "group"}` for the job over the copies) drops a waiting job or stops the running one. It needs `stats_compute`, like asking. Results already stored stay.
 

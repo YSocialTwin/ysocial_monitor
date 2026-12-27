@@ -199,10 +199,15 @@ def group(experiments, request):
     """All the copies of one experiment seen as one, put together by the plugin's own functions."""
     from simshelf.core import aggregate, compare
     from simshelf.metrics import store
-    everyone = catalogue(experiments, request)
-    target = next((one for one in everyone if one["id"] == request["experiment"]), None)
-    if target is None:
+    asked, known = request["experiments_list"], request.get("known") or {}
+    first = catalogue(experiments, dict(request, experiments_list=[e for e in asked if e["id"] == request["experiment"]]))
+    if not first:
         return dict(error="no_folder")
+    target = first[0]
+    # Only what can be a copy is looked at: going through every experiment takes long.
+    others = [e for e in asked if e["id"] != target["id"]
+              and (known.get(e["folder"]) is None or known[e["folder"]][1] == target["replica"])]
+    everyone = first + catalogue(experiments, dict(request, experiments_list=others))
     members = sorted((one for one in everyone
                       if one is target or (target["replica"] and one["replica"] == target["replica"])),
                      key=lambda one: one["id"])
