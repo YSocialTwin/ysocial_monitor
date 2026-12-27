@@ -237,6 +237,7 @@ def status(snap, name, allowed=None, account=None):
 # ---- statistics (SimulationShelf) ----
 
 MAX_JOBS = 5
+LOOK_EVERY, LOOK_AGAIN, LOOK_BUDGET = 300, 10, 30     # seconds: between looks for copies, and for one look
 _available = dict(value=False, checked=None)
 _probing = threading.Lock()
 
@@ -360,11 +361,36 @@ class Server(ThreadingHTTPServer):
         self.jobs.finished = self.forget_listing
         self.reading = threading.BoundedSemaphore(2)     # each read is a process of its own
         self.last_read = {}      # (experiment, language, copies, visible): what was read last
-        self.listed = {}         # visible experiments: (when, statistics stored and copies)
+        self.listed = {}         # visible experiments: (when, statistics stored and copies, how many to read)
+        self.looking = None      # the thread that is finding them out
         super().__init__((host, port), Handler)
 
     def forget_listing(self):
-        self.listed.clear()
+        """What was found is still sent, and looked at again at the next request."""
+        for key, (_, found, pending) in list(self.listed.items()):
+            self.listed[key] = 0, found, pending
+
+    def look(self, visible):
+        """Find out again, if it is time, and wait a moment for it: with few experiments that is enough."""
+        with self.guard:
+            kept = self.listed.get(visible)
+            # Soon again while configurations are left to read, otherwise every few minutes.
+            wait = LOOK_AGAIN if kept and kept[2] else LOOK_EVERY
+            thread = self.looking
+            if (not thread or not thread.is_alive()) and (not kept or time.monotonic() - kept[0] > wait):
+                thread = self.looking = threading.Thread(target=self.find_copies, args=(visible,), daemon=True)
+                thread.start()
+        if thread and not kept:
+            thread.join(3)
+
+    def find_copies(self, visible):
+        try:
+            found, pending = stats.listing(visible, budget=LOOK_BUDGET)
+        except Exception as exc:
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            kept = self.listed.get(visible)
+            found, pending = kept[1] if kept else None, 0
+        self.listed[visible] = time.monotonic(), found, pending
 
     def process_request(self, request, client):
         if not self.slots.acquire(blocking=False):
@@ -461,25 +487,21 @@ class Handler(BaseHTTPRequestHandler):
         return found
 
     def listing(self, allowed):
-        """Which experiments have statistics, and which are copies of each other."""
+        """Which experiments have statistics, and which are copies of each other.
+
+        Looking takes long where there are many, so it is done on the side: the answer is what is known now,
+        with ``pending`` while there is more to come.
+        """
         visible = self.seen(allowed)
         if visible is None:
             return
+        self.server.look(visible)
         kept = self.server.listed.get(visible)
-        # Kept for a minute, and while a computation runs: each look starts a Python.
-        if kept and (time.monotonic() - kept[0] < 60 or self.server.jobs.active()):
-            return self.reply(200, dict(api=API, available=True, experiments=kept[1]))
-        if not self.server.reading.acquire(timeout=30):
-            return self.reply(429, dict(error="busy"))
-        try:
-            found = stats.listing(visible)
-        except Exception as exc:
-            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
-            return self.reply(200, dict(api=API, available=False, experiments=[]))
-        finally:
-            self.server.reading.release()
-        self.server.listed[visible] = time.monotonic(), found
-        return self.reply(200, dict(api=API, available=True, experiments=found))
+        if kept is None:
+            return self.reply(200, dict(api=API, available=True, pending=True, experiments=[]))
+        _, found, pending = kept
+        return self.reply(200, dict(api=API, available=found is not None, pending=bool(pending),
+                                    experiments=found or []))
 
     def export_data(self, experiment, language, copies, visible):
         """The data of the charts at full resolution, as CSV texts."""

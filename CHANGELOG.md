@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.8.1
+
+- With many experiments, finding the copies could take longer than it was allowed to, start over at every request and keep the machine busy. It is now done on the side at low priority, a part at a time, and saved: the list answers at once, with `pending` while there is more to read.
+
 ## 4.8.0
 
 - Export of the data behind the charts, at full resolution and as CSV: `ysocial-stats export ID [--all]` and `GET /api/v1/experiments/<id>/export`.

@@ -383,6 +383,7 @@ def main():
 
             # Copies of one configuration: grouped, and read as one only within what the caller may see.
             listed = call(server, "/api/v1/stats/experiments", token)
+            assert listed["pending"] is False
             assert listed["available"] and [e["group"] for e in listed["experiments"] if e["id"] == 1] == [None]
             call(server, "/api/v1/stats/experiments", "wrong" * 8, expect=401)
             alone = call(server, "/api/v1/experiments/1/stats?lang=en&scope=group", token)

@@ -7,6 +7,7 @@ with the plugin's own code, so that the plugin and the monitor show the same num
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 # Reading a larger database takes long: its totals are then only produced by ``compute``.
@@ -94,6 +95,9 @@ def catalogue(experiments, request):
     from simshelf.core.replicas import fingerprint
     from simshelf.metrics import store
     records, known, found = dashboard_records(experiments), request.get("known") or {}, []
+    # With a ``budget`` in seconds, only so long is spent on configurations not seen before: the others keep
+    # ``replica`` None and are read by a later call. At least one is always read, so that the calls end.
+    budget, started, fresh = request.get("budget"), time.monotonic(), 0
     for one in request["experiments_list"]:
         name = one["folder"]
         folder = experiments / name
@@ -102,7 +106,12 @@ def catalogue(experiments, request):
         try:
             seen, kept = stamp(folder), known.get(name)
             kind = classify(folder)
-            replica = kept[1] if kept and kept[0] == seen else fingerprint(folder, kind)
+            if kept and kept[0] == seen:
+                replica = kept[1]
+            elif budget is not None and fresh and time.monotonic() - started > budget:
+                replica = None
+            else:
+                replica, fresh = fingerprint(folder, kind), fresh + 1
             row = dict(id=index.simulation_id(folder), path=str(folder), family=kind.family,
                        signature=index._signature(folder, records.get(name)))
             states = [store.find([row], what, sub)[0] for what, sub in subjects(kind.family)]
@@ -129,7 +138,8 @@ def listing(experiments, request):
         many = len(family) > 1
         out.append(dict(id=one["id"], stats=state, group=one["replica"] if many else None,
                         group_name=common_name([m["name"] for m in family]) if many else None))
-    return dict(experiments=out, known={one["folder"]: [one["stamp"], one["replica"]] for one in found})
+    return dict(experiments=out, pending=sum(one["replica"] is None for one in found),
+                known={one["folder"]: [one["stamp"], one["replica"]] for one in found if one["replica"] is not None})
 
 
 def totals_of(folder, database):
@@ -319,6 +329,8 @@ def main():
         del sys.path[0]
     mode = sys.argv[1]
     request = json.load(sys.stdin)
+    if request.get("nice"):
+        os.nice(request["nice"])      # a look nobody waits for leaves the machine to the simulations
     experiments, version = prepare(request)
     if mode == "check":
         import simshelf.metrics.cache  # noqa: F401  (every dependency of the computations)

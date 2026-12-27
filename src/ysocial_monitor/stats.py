@@ -166,26 +166,58 @@ def known_experiments(visible=None):
 
 
 _prints = {}      # experiments folder and folder -> [stamp of the configuration, fingerprint]
+_loaded = set()   # state folders whose saved fingerprints have been read
+
+
+def load_prints():
+    """Reading hundreds of configurations takes minutes: what was read is kept across restarts."""
+    with _guard:
+        if str(E.DATA) in _loaded:
+            return
+        _loaded.add(str(E.DATA))
+        try:
+            saved = json.loads((E.DATA / "fingerprints.json").read_text(encoding="utf-8"))
+            _prints.update({(str(E.EXP), name): value for name, value in saved[str(E.EXP)].items()})
+        except (OSError, ValueError, KeyError, AttributeError):
+            pass
+
+
+def save_prints():
+    with _guard:
+        kept = {name: value for (root, name), value in _prints.items() if root == str(E.EXP)}
+    try:
+        handle, temporary = tempfile.mkstemp(dir=E.DATA, prefix="fingerprints")
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump({str(E.EXP): kept}, out)
+        os.replace(temporary, E.DATA / "fingerprints.json")
+    except OSError:
+        pass      # a command run by someone who cannot write there just reads again next time
 
 
 def copies_request(visible, **extra):
+    load_prints()
     with _guard:
         known = {name: value for (root, name), value in _prints.items() if root == str(E.EXP)}
     return request("", experiments_list=known_experiments(visible), known=known, **extra)
 
 
-def listing(visible=None):
-    """Per experiment: whether statistics are stored, and which others are copies of the same configuration."""
+def listing(visible=None, budget=None):
+    """Per experiment: whether statistics are stored, and which others are copies of the same configuration.
+
+    Returns them with the number of configurations still to be read, which is zero without a ``budget``.
+    """
     python, _ = runtime()
-    raw = run(python, "list", copies_request(visible), READ_TIMEOUT)
+    extra = {} if budget is None else dict(budget=budget, nice=10)
+    raw = run(python, "list", copies_request(visible, **extra), COMPUTE_TIMEOUT if budget is None else 600)
     with _guard:
         _prints.update({(str(E.EXP), name): value for name, value in raw["known"].items()})
-    return raw["experiments"]
+    save_prints()
+    return raw["experiments"], raw.get("pending", 0)
 
 
 def copies_of(experiment, visible=None):
     """The experiment and its copies, by number."""
-    found = listing(visible)
+    found, _ = listing(visible)
     group = next((e["group"] for e in found if e["id"] == experiment), None)
     return [e["id"] for e in found if e["id"] == experiment or (group and e["group"] == group)]
 
@@ -351,7 +383,7 @@ def main(argv=None):
             print(f"Results: {facts['home']}")
             print("Requests from the app: " + ("on" if cfg["stats_compute"] else "off (stats_compute = false)"))
         elif args.command == "copies":
-            found = listing()
+            found, _ = listing()
             names = {e["id"]: e["name"] for e in known_experiments()}
             for group in dict.fromkeys(e["group"] for e in found if e["group"]):
                 members = [e for e in found if e["group"] == group]
