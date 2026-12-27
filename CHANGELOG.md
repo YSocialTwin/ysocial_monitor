@@ -2,7 +2,7 @@
 
 ## 4.8.1
 
-- With many experiments, finding the copies could take longer than it was allowed to, start over at every request and keep the machine busy. It is now done on the side at low priority, a part at a time, and saved: the list answers at once, with `pending` while there is more to read.
+- With many experiments, finding the copies could take longer than it was allowed to, start over at every request and keep the machine busy. It is now done on the side at low priority, a part at a time, and saved: the API prepares the list when it starts and refreshes it every 5 minutes, and requests get it at once, with `pending` while there is more to read.
 
 ## 4.8.0
 

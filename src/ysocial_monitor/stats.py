@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import zipfile
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -185,13 +186,7 @@ def load_prints():
 def save_prints():
     with _guard:
         kept = {name: value for (root, name), value in _prints.items() if root == str(E.EXP)}
-    try:
-        handle, temporary = tempfile.mkstemp(dir=E.DATA, prefix="fingerprints")
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump({str(E.EXP): kept}, out)
-        os.replace(temporary, E.DATA / "fingerprints.json")
-    except OSError:
-        pass      # a command run by someone who cannot write there just reads again next time
+    write_state("fingerprints.json", {str(E.EXP): kept})
 
 
 def copies_request(visible, **extra):
@@ -213,6 +208,47 @@ def listing(visible=None, budget=None):
         _prints.update({(str(E.EXP), name): value for name, value in raw["known"].items()})
     save_prints()
     return raw["experiments"], raw.get("pending", 0)
+
+
+def saved_listing():
+    """The last list of copies written by ``save_listing``, so that it is there as soon as the API starts."""
+    try:
+        saved = json.loads((E.DATA / "copies.json").read_text(encoding="utf-8"))
+        return saved["experiments"] if saved["of"] == str(E.EXP) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_listing(found):
+    write_state("copies.json", dict(of=str(E.EXP), experiments=found))
+
+
+def seen_by(found, visible):
+    """The list as who sees only ``visible`` experiments must get it: groups and their names are theirs."""
+    kept = [e for e in found if e["id"] in visible]
+    before, after = Counter(e["group"] for e in found), Counter(e["group"] for e in kept)
+    changed = {group for group in after if group and after[group] != before[group]}
+    if not changed:
+        return kept
+    names = {e["id"]: e["name"] for e in known_experiments(visible)}
+
+    def name(group):
+        own = [names[e["id"]] for e in kept if e["group"] == group and e["id"] in names]
+        return os.path.commonprefix(own).rstrip("0123456789 _-.(#[") or (own[0] if own else None)
+    return [e if e["group"] not in changed else
+            dict(e, group=None, group_name=None) if after[e["group"]] < 2 else dict(e, group_name=name(e["group"]))
+            for e in kept]
+
+
+def write_state(name, value):
+    """Replace a file of the profile's state at once; who cannot write there just computes again."""
+    try:
+        handle, temporary = tempfile.mkstemp(dir=E.DATA, prefix="writing")
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(value, out)
+        os.replace(temporary, E.DATA / name)
+    except OSError:
+        pass
 
 
 def copies_of(experiment, visible=None):

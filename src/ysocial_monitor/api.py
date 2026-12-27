@@ -361,36 +361,49 @@ class Server(ThreadingHTTPServer):
         self.jobs.finished = self.forget_listing
         self.reading = threading.BoundedSemaphore(2)     # each read is a process of its own
         self.last_read = {}      # (experiment, language, copies, visible): what was read last
-        self.listed = {}         # visible experiments: (when, statistics stored and copies, how many to read)
+        # (when, statistics stored and copies of every experiment, how many configurations are left to read)
+        saved = stats.saved_listing()
+        self.listed = (0, saved, 0) if saved is not None else None
         self.looking = None      # the thread that is finding them out
         super().__init__((host, port), Handler)
 
     def forget_listing(self):
-        """What was found is still sent, and looked at again at the next request."""
-        for key, (_, found, pending) in list(self.listed.items()):
-            self.listed[key] = 0, found, pending
+        """What was found is still sent, and looked at again soon."""
+        if self.listed:
+            self.listed = (0, *self.listed[1:])
 
-    def look(self, visible):
-        """Find out again, if it is time, and wait a moment for it: with few experiments that is enough."""
+    def look(self):
+        """Find the copies again if it is time; the first time, wait a moment: with few that is enough."""
         with self.guard:
-            kept = self.listed.get(visible)
+            kept = self.listed
             # Soon again while configurations are left to read, otherwise every few minutes.
             wait = LOOK_AGAIN if kept and kept[2] else LOOK_EVERY
             thread = self.looking
-            if (not thread or not thread.is_alive()) and (not kept or time.monotonic() - kept[0] > wait):
-                thread = self.looking = threading.Thread(target=self.find_copies, args=(visible,), daemon=True)
+            if (not thread or not thread.is_alive()) and (not kept or time.monotonic() - kept[0] >= wait):
+                thread = self.looking = threading.Thread(target=self.find_copies, daemon=True)
                 thread.start()
         if thread and not kept:
             thread.join(3)
 
-    def find_copies(self, visible):
+    def find_copies(self):
         try:
-            found, pending = stats.listing(visible, budget=LOOK_BUDGET)
+            found, pending = stats.listing(budget=LOOK_BUDGET)
         except Exception as exc:
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
-            kept = self.listed.get(visible)
-            found, pending = kept[1] if kept else None, 0
-        self.listed[visible] = time.monotonic(), found, pending
+            found, pending = self.listed[1] if self.listed else None, 0
+        else:
+            stats.save_listing(found)
+        self.listed = time.monotonic(), found, pending
+
+    def keep_looking(self):
+        """Prepare the list of copies before anybody asks, and keep it up to date."""
+        while True:
+            try:
+                if available():
+                    self.look()
+            except Exception as exc:
+                print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            time.sleep(LOOK_AGAIN)
 
     def process_request(self, request, client):
         if not self.slots.acquire(blocking=False):
@@ -487,21 +500,17 @@ class Handler(BaseHTTPRequestHandler):
         return found
 
     def listing(self, allowed):
-        """Which experiments have statistics, and which are copies of each other.
-
-        Looking takes long where there are many, so it is done on the side: the answer is what is known now,
-        with ``pending`` while there is more to come.
-        """
+        """Which experiments have statistics, and which are copies of each other: prepared beforehand."""
         visible = self.seen(allowed)
         if visible is None:
             return
-        self.server.look(visible)
-        kept = self.server.listed.get(visible)
+        self.server.look()
+        kept = self.server.listed
         if kept is None:
             return self.reply(200, dict(api=API, available=True, pending=True, experiments=[]))
         _, found, pending = kept
         return self.reply(200, dict(api=API, available=found is not None, pending=bool(pending),
-                                    experiments=found or []))
+                                    experiments=stats.seen_by(found or [], visible)))
 
     def export_data(self, experiment, language, copies, visible):
         """The data of the charts at full resolution, as CSV texts."""
@@ -680,6 +689,7 @@ def serve(state, profile, host, port, cert="", key="", allow_login=False, token_
             print(f"Certificate SHA-256: {fingerprint}", flush=True)
         elif not ipaddress.ip_address(host).is_loopback:
             print("Plain HTTP: use it only inside a VPN you trust.", flush=True)
+        threading.Thread(target=server.keep_looking, daemon=True).start()
         server.serve_forever()
 
 
