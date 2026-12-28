@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.12.1
+
+- Parameters by subject: archetypes are shown from the clients only, stress and reward from the server only,
+  so that a copy that is not obeyed no longer seems to contradict the one that is.
+
 ## 4.12.0
 
 - The configuration of an experiment is also given arranged by subject, with readable names and the form that suits

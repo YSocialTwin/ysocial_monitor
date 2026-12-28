@@ -220,6 +220,17 @@ def entries(document, language, path=(), group=()):
             yield subject, " · ".join(group), entry
 
 
+def without(document, pattern):
+    """The document without the settings, at any depth, whose name matches ``pattern``."""
+    return {key: without(value, pattern) if isinstance(value, dict) else value
+            for key, value in document.items() if not pattern.search(str(key))}
+
+
+# Written on both sides, but only one is obeyed: the other is left out, or the two seem to disagree.
+CLIENT_DECIDES = re.compile("archetype")        # dropped from the server when there are clients to ask
+SERVER_DECIDES = re.compile("stress_?reward")   # one for the whole experiment: dropped from the clients
+
+
 def component(title, document, language):
     pick = 1 if language == "it" else 0
     found = {}
@@ -281,7 +292,8 @@ def arrange(documents, language="en"):
     """``documents``: ``server`` (dict) and ``clients`` (name and dict each), filtered."""
     server = documents.get("server") or {}
     clients = [(str(c.get("name") or ""), c.get("data") or {}) for c in documents.get("clients") or []]
-    parts = [component("Server", server, language)]
+    parts = [component("Server", without(server, CLIENT_DECIDES) if clients else server, language)]
+    clients = [(name, without(data, SERVER_DECIDES)) for name, data in clients]
     for index, (name, data) in enumerate(clients, 1):
         title = "Client" if len(clients) == 1 else name or f"Client {index}"
         parts.append(component(title, data, language))

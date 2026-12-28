@@ -313,6 +313,15 @@ def check_setup_view():
     assert found["llm.llm_max_tokens"][1]["value"] == "No limit"
     assert "simulation.something_new" in found and "database.sqlite.a" in found
     assert not {"address", "simulation.note", "client_name", "database.mysql.b"} & set(found), sorted(found)
+    # Archetypes are the client's to say, stress and reward the server's.
+    both = dict(simulation=dict(agent_archetypes=dict(enabled=True), num_days=1), stress_reward=dict(enabled=True),
+                stress_reward_enabled=True)
+    off = dict(simulation=dict(agent_archetypes=dict(enabled=False)), stress_reward=dict(enabled=False))
+    out = setup_view.arrange(dict(server=both, clients=[dict(name="c", data=off)]), "en")
+    keys = {c["title"]: {e["key"] for s in c["subjects"] for g in s["groups"] for e in g["entries"]}
+            for c in out["components"]}
+    assert keys["Server"] == {"simulation.num_days", "stress_reward.enabled", "stress_reward_enabled"}, keys
+    assert keys["Client"] == {"simulation.agent_archetypes.enabled"}, keys
 
 
 def charts(data):
