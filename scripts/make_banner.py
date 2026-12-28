@@ -15,7 +15,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-COLOR = "#46647f"  # slate blue
+COLOR = "#0e7c92"  # accent of the documentation site
 GREEN, AMBER, ROSE, VIOLET = "#3aa675", "#e8a02a", "#e0566f", "#7c6ff0"
 
 

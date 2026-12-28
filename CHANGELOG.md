@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Documentation site for the monitor and the Android app, in English and Italian (GitHub Pages).
+- README: the Android app and the documentation site; banner in the colour of the site.
+
 ## 4.12.2
 
 - Parameters by subject: for an experiment without LLM agents, what concerns language models and agent memory

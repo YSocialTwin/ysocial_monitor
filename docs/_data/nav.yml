@@ -1,0 +1,41 @@
+# Sidebar and menu, per language. `id` is the file name in _docs/ (and _docs/it/); the order is the reading order.
+en:
+  - group: "Start"
+    pages:
+      - {id: index, title: "What it is"}
+      - {id: monitor, title: "Terminal dashboard"}
+      - {id: app, title: "Android app"}
+  - group: "Set up"
+    pages:
+      - {id: install-server, title: "Install on the server"}
+      - {id: connect, title: "Connect the phone"}
+      - {id: install-app, title: "Install the app"}
+      - {id: configuration, title: "Configuration"}
+  - group: "Use"
+    pages:
+      - {id: statistics, title: "Statistics"}
+      - {id: operations, title: "Operations commands"}
+  - group: "Help"
+    pages:
+      - {id: troubleshooting, title: "Troubleshooting"}
+      - {id: security, title: "Security and privacy"}
+it:
+  - group: "Inizio"
+    pages:
+      - {id: index, title: "Che cos'è"}
+      - {id: monitor, title: "Dashboard da terminale"}
+      - {id: app, title: "App Android"}
+  - group: "Installazione"
+    pages:
+      - {id: install-server, title: "Installare sul server"}
+      - {id: connect, title: "Collegare il telefono"}
+      - {id: install-app, title: "Installare l'app"}
+      - {id: configuration, title: "Configurazione"}
+  - group: "Uso"
+    pages:
+      - {id: statistics, title: "Statistiche"}
+      - {id: operations, title: "Comandi di gestione"}
+  - group: "Aiuto"
+    pages:
+      - {id: troubleshooting, title: "Risoluzione problemi"}
+      - {id: security, title: "Sicurezza e privacy"}

@@ -1,0 +1,55 @@
+# YSocial Monitor documentation. Built by GitHub Actions (.github/workflows/pages.yml) and served by GitHub Pages.
+title: "YSocial Monitor"
+subtitle: "Watch your YSocial simulations from a terminal and from your phone"
+description: >-
+  YSocial Monitor follows the simulations of YSocial: a terminal dashboard and collector on the server, and an
+  Android app. This site explains what they do and how to install, connect and configure them. In English and Italian.
+
+url: "https://ysocialtwin.github.io"
+baseurl: "/ysocial_monitor"
+
+app_repo_url: "https://github.com/YSocialTwin/ysocial_monitor_app"
+
+repo_url: "https://github.com/YSocialTwin/ysocial_monitor"
+ysocial_url: "https://y-not.social"
+ysocial_repo: "https://github.com/YSocialTwin/YSocial"
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter: rouge
+  hard_wrap: false
+highlighter: rouge
+
+collections:
+  docs:
+    output: true
+    permalink: /:path/
+
+defaults:
+  - scope:
+      path: ""
+      type: docs
+    values:
+      layout: doc
+      lang: en
+  - scope:
+      path: "_docs/it"
+      type: docs
+    values:
+      layout: doc
+      lang: it
+
+plugins: []
+
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - README.md
+  - api.md
+  - dashboard.md
+  - banner.png
+  - vendor/
+  - node_modules/
+  - .sass-cache/
+  - .jekyll-cache/

@@ -4,12 +4,13 @@
   <img src="docs/banner.png" alt="ysocial_monitor: terminal dashboard for your simulations, a companion tool for YSocial">
 </p>
 
-> Local terminal dashboard and metrics collector for YSocial.
+> Follow your YSocial simulations from a terminal and, with the [Android app](https://github.com/YSocialTwin/ysocial_monitor_app), from your phone.
 
 <p align="center">
   <a href="https://github.com/YSocialTwin/YSocial"><b>YSocial</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/YSocialTwin/ysocial_monitor_app">Android app</a> &nbsp;·&nbsp;
   <a href="ops/README.md">Operations</a> &nbsp;·&nbsp;
-  <a href="#documentation">Documentation</a> &nbsp;·&nbsp;
+  <a href="https://ysocialtwin.github.io/ysocial_monitor/"><b>Documentation</b></a> &nbsp;·&nbsp;
   <a href="https://y-not.social/">Website</a>
 </p>
 
@@ -17,13 +18,19 @@
   <a href="https://www.gnu.org/licenses/gpl-3.0"><img src="https://img.shields.io/badge/License-GPL%20v3-blue.svg" alt="License: GPL v3"></a>
 </p>
 
-**Contents:** [Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Usage](#usage) · [Configuration](#configuration) · [Documentation](#documentation) · [Testing](#testing) · [Contributing](#contributing) · [Citation](#citation) · [License](#license)
+**Contents:** [Overview](#overview) · [Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Usage](#usage) · [Android app](#android-app) · [Configuration](#configuration) · [Documentation](#documentation) · [Testing](#testing) · [Contributing](#contributing) · [Citation](#citation) · [License](#license)
 
 ## Overview
 
 YSocial is a digital twin of an online social media platform whose agents are driven by Large Language Models. This repository is a **companion tool** for people running [YSocial](https://github.com/YSocialTwin/YSocial) simulations: a terminal dashboard that shows which experiments are advancing and how the scheduler is doing, also over SSH.
 
 It runs outside the YSocial checkout, opens the dashboard database read-only and stores its own observations separately. It is not a plugin: you install it on its own, not from the *Plugins* page of the admin panel.
+
+<p align="center">
+  <img src="docs/assets/images/screens/term-overview.webp" width="760" alt="Terminal dashboard: experiments grouped by state, with progress and estimated end (invented data)">
+</p>
+
+Step-by-step guides, in English and Italian, with screenshots and a command builder, are on the [documentation site](https://ysocialtwin.github.io/ysocial_monitor/).
 
 The repository also ships [operations commands](ops/README.md) for Linux and macOS (start, stop, restart, archive), installed together with the monitor. Unlike the monitor, **they can stop jobs and move or delete data**.
 
@@ -175,6 +182,18 @@ Limits:
 - The simulations go on, but the restarted web interface may not watch over the processes started by the previous one (its watchdog keeps them in memory).
 - To restart a web interface that is no longer there at all, the monitor keeps how it was started, environment included, in a private file (`web-launch.json`, mode 0600) of the profile state.
 
+## Android app
+
+The [app](https://github.com/YSocialTwin/ysocial_monitor_app) shows experiments, resources, alerts, statistics and settings of one or more servers, with notifications and home screen widgets. On the server:
+
+```bash
+ysocial-monitor --profile study cert                      # once; prints two settings for the profile
+# add them to the profile, with api_login = true
+ysocial-monitor --profile study serve --host VPN_ADDRESS  # with the collector running
+```
+
+Then **Add server** in the app and compare the certificate fingerprint with the one printed by `serve`. Token sign-in, the permanent service and the firewall are covered in [Connect the phone](https://ysocialtwin.github.io/ysocial_monitor/connect/).
+
 ## Configuration
 
 `init` writes a profile and refuses to overwrite one. Without `--database` it looks in `$YSOCIAL_HOME` if set, otherwise in the working directory and `~/YSocial`, for `y_web/db/dashboard.db`, `db/dashboard.db` or `dashboard.db`.
@@ -221,11 +240,12 @@ examples/              profile and systemd service templates
 tests/                 smoke test on a synthetic database
 scripts/               banner generator
 install.sh             installs monitor, commands and aliases
-docs/                  dashboard reference and banner
+docs/                  documentation site, dashboard and API references, banner
 ```
 
 ## Documentation
 
+- [Documentation site](https://ysocialtwin.github.io/ysocial_monitor/) (source in `docs/`; published by `.github/workflows/pages.yml`)
 - [Dashboard reference](docs/dashboard.md): keys, exports, interpretation, background service
 - [Remote API](docs/api.md): setup, HTTPS and endpoints
 - [Operations](ops/README.md): installation, configuration and command reference
