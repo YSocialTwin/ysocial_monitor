@@ -131,6 +131,8 @@ Off by default: add `log_errors = true` to the profile and restart the service. 
 
 ## Acting on the web interface
 
+`POST /api/v1/experiments/<id>/frontend` with `{"active": true|false}` loads or unloads the web interface of an experiment (profile option `frontend_control`, off by default). Administrators and tokens made on the server may switch any experiment, researchers those they see. `GET /api/v1/access` says with `control` whether the caller can.
+
 With `web_restart = true`, the status of an administrator (or of a token made on the server) has `web_control`:
 
     {"unstick": {"ready": true, "state": "idle", "asked": null, "finished": null, "connections": null},

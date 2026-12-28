@@ -222,6 +222,7 @@ Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honored. All options, with t
 | `stats_plugin`, `stats_python`, `stats_compute` | [Statistics](docs/api.md#statistics): where the plugin and its Python are, and whether the app may ask for computation |
 | `log_errors` | [Errors from the logs](docs/api.md#errors-from-the-logs) in the app, filtered; off by default |
 | `show_config` | Parameters and configuration files of an experiment in the app, filtered; off by default |
+| `frontend_control` | Load and unload the web interface of experiments from the app (administrators, and researchers on their own); writes the experiment status in the dashboard database; off by default |
 | `web_restart` | Let an administrator close the stuck connections of the web interface, or restart it, from the app; needs `web_url` and the units of `web-restart --units`; off by default |
 | `web_url`, `web_timeout` | Optional check that a YSocial page answers, e.g. `"http://127.0.0.1:8080/"`; off by default |
 | `api_host`, `api_port`, `api_tls_cert`, `api_tls_key` | Address and optional TLS of the [remote API](docs/api.md) |

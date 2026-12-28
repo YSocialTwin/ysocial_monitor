@@ -95,4 +95,33 @@ with tempfile.TemporaryDirectory() as tmp:
     server.shutdown()
     server.server_close()
     db.close()
+    # Loading and unloading: off by default, then by role and visibility; nothing else changes.
+    db2 = sqlite3.connect(file)
+    db2.execute("create table user_experiment(id integer primary key,user_id,exp_id)")
+    db2.commit()
+    server = api.Server("127.0.0.1", 0, state)
+    Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}/api/v1"
+
+    def post(experiment, body):
+        request = urllib.request.Request(f"{base}/experiments/{experiment}/frontend", data=body,
+                                         headers={"Authorization": "Bearer " + token})
+        try:
+            with urllib.request.urlopen(request) as answer:
+                return answer.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    status = lambda: dict(db2.execute("select idexp,status from exps"))
+    assert post(2, b'{"active": true}') == 403 and status()[2] == 0
+    E.CFG["frontend_control"] = True
+    assert post(2, b'{"active": 1}') == 400 and post(99, b'{"active": true}') == 404
+    assert post(2, b'{"active": true}') == 200 and status() == {1: 1, 2: 1, 3: 1}
+    assert post(2, b'{"active": false}') == 200 and status() == {1: 1, 2: 0, 3: 1}
+    assert entrances.switch(2, True, ada) and entrances.switch(2, True, ada)
+    assert db2.execute("select user_id,exp_id from user_experiment").fetchall() == [(2, 2)]
+    assert api.may_switch(ada) and not api.may_switch(dict(role="teacher"))
+    server.shutdown()
+    server.server_close()
+    db2.close()
     print("OK access: experiments, training runs, self-registration, visibility, plugin missing or off")

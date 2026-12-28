@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.14.0
+
+- Load and unload the web interface of experiments from the app: `POST /api/v1/experiments/<id>/frontend`, only with
+  the profile option `frontend_control = true` (off by default), for administrators and, on the experiments they see,
+  researchers. It changes the experiment's status in the dashboard database, as YSocial's "Activate" toggle does.
+
 ## 4.13.0
 
 - `GET /api/v1/access`, for the app: the experiments whose web interface is loaded, with the addresses to

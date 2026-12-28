@@ -23,6 +23,7 @@ Sono tutte spente in partenza.
 - **`show_config`**: parametri e file. Segreti, indirizzi e percorsi sono filtrati, ma un filtro non riconosce ogni frase sensibile in un prompt.
 - **`log_errors`**: errori dai log, che possono citare testi trattati dalla simulazione.
 - **`stats_compute`**: calcolo delle statistiche su richiesta, uno alla volta e a bassa priorità.
+- **`frontend_control`**: attivare e disattivare dall’app l’interfaccia web degli esperimenti. Scrive lo stato dell’esperimento nel database della dashboard.
 - **`web_restart`**: vedi sotto.
 
 ## Sbloccare l'interfaccia web

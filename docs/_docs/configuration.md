@@ -23,6 +23,7 @@ All are off by default.
 - **`show_config`**: parameters and files. Secrets, addresses and paths are filtered, but a filter cannot recognise every sensitive sentence in a prompt.
 - **`log_errors`**: errors from the logs, which may quote text a simulation handled.
 - **`stats_compute`**: computation of statistics on request, one at a time and at low priority.
+- **`frontend_control`**: load and unload the web interface of experiments from the app. It writes the experiment status in the dashboard database.
 - **`web_restart`**: see below.
 
 ## Unblocking the web interface

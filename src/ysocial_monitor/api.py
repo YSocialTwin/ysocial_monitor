@@ -162,6 +162,11 @@ def may_restart(account):
     return account is None or account["role"] == "admin"
 
 
+def may_switch(account):
+    """Who may load and unload experiments in YSocial: administrators and researchers (on their own)."""
+    return account is None or account["role"] in ("admin", "researcher")
+
+
 def web_control(server):
     """The two remedies for a web interface that stopped answering, and how the last try of each went."""
     ready = webctl.ready(server.name)
@@ -920,7 +925,39 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:     # dashboard.db busy or unreadable
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             return self.reply(503, dict(error="cannot read the YSocial database"))
-        return self.reply(200, dict(api=API, web_url=E.CFG["web_url"] or None) | found)
+        control = bool(E.CFG["frontend_control"]) and may_switch(account)
+        return self.reply(200, dict(api=API, web_url=E.CFG["web_url"] or None, control=control) | found)
+
+    def switch_frontend(self, experiment):
+        found = self.caller()
+        if not found:
+            return
+        name, allowed, account = found
+        if not E.CFG["frontend_control"]:
+            return self.reply(403, dict(error="loading experiments is disabled (frontend_control)"))
+        if not may_switch(account):
+            return self.reply(403, dict(error="only an administrator or a researcher can do this"))
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+            if not 0 < length <= MAX_BODY:
+                raise ValueError
+            active = json.loads(self.rfile.read(length))["active"]
+            if not isinstance(active, bool):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self.reply(400, dict(error="bad request"))
+        if allowed is not None and experiment not in allowed:
+            return self.reply(404, dict(error="not found"))
+        try:
+            done = entrances.switch(experiment, active, account)
+        except Exception as exc:     # dashboard.db busy or not writable
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            return self.reply(503, dict(error="cannot write the YSocial database"))
+        if not done:
+            return self.reply(404, dict(error="not found"))
+        print(f"ysocial-monitor api: experiment {experiment} {'loaded' if active else 'unloaded'} by {E.clean(name)}",
+              flush=True)
+        return self.reply(200, dict(api=API, id=experiment, active=active))
 
     def do_GET(self):
         found = self.caller()
@@ -1031,6 +1068,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(202, dict(api=API, web_control=web_control(self.server)))
 
     def do_POST(self):
+        wanted = re.fullmatch(r"/api/v1/experiments/(\d{1,18})/frontend", self.path)
+        if wanted:
+            return self.switch_frontend(int(wanted[1]))
         wanted = re.fullmatch(r"/api/v1/web/(restart|unstick)", self.path)
         if wanted:
             return self.web_remedy(wanted[1])

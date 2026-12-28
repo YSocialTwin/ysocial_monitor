@@ -3,6 +3,7 @@ is installed, the training modules that are running. Read from the dashboard dat
 
 Addresses are given as paths: whoever shows them knows where the web interface is reached.
 """
+import sqlite3
 from contextlib import closing
 from urllib.parse import quote
 
@@ -86,6 +87,23 @@ def modules(d, account, offered):
                           path=f"/training/runs/{r[0]}", manage_path=f"/admin/training/runs/{r[0]}",
                           signup_path=signup))
     return found
+
+
+def switch(experiment, active, account):
+    """Load or unload the web interface of an experiment: what YSocial's "Activate" toggle records.
+
+    YSocial binds the experiment database when a page of it is first asked for, and creates the participant of an
+    administrator when the experiment is opened, so nothing else is needed. Only the status of this experiment
+    changes (and, on loading, the account is added to its users). False when there is no such experiment.
+    """
+    with closing(sqlite3.connect(E.DB.as_uri() + "?mode=rw", uri=True, timeout=5)) as d, d:
+        if not d.execute("update exps set status=? where idexp=?", (int(active), experiment)).rowcount:
+            return False
+        if active and account and {"user_id", "exp_id"} <= columns(d, "user_experiment"):
+            d.execute("""insert into user_experiment(user_id,exp_id) select ?,?
+                         where not exists(select 1 from user_experiment where user_id=? and exp_id=?)""",
+                      (account["id"], experiment) * 2)
+        return True
 
 
 def read(account, visible):
