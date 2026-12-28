@@ -449,7 +449,7 @@ def main():
 
         # Without the plugin, which is optional, nothing is offered and nothing else is touched.
         configure(stats_plugin="", stats_compute=True)
-        assert api.offered() == dict(stats=False, stats_compute=False, jobs=False, log_errors=False,
+        assert api.offered() == dict(access=True, stats=False, stats_compute=False, jobs=False, log_errors=False,
                                      sensitivity=False, show_config=False)
         rows = [dict(id=1)]
         E.read = lambda: dict(rows=rows, t=time.time())

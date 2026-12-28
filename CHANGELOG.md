@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 4.13.0
+
+- `GET /api/v1/access`, for the app: the experiments whose web interface is loaded, with the addresses to
+  open them and, when self-registration offers them, to sign up. Visibility follows the account.
 
 - Documentation site for the monitor and the Android app, in English and Italian (GitHub Pages).
 - README: the Android app and the documentation site; banner in the colour of the site.

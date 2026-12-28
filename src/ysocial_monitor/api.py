@@ -24,7 +24,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, accounts, engine as E, export, logs, setup_view, stats, webctl, report
+from . import __version__, accounts, engine as E, entrances, export, logs, setup_view, stats, webctl, report
 
 API = 1
 # Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
@@ -218,7 +218,7 @@ def offered():
     """What the status says about statistics."""
     shown = available()
     compute = shown and bool(E.CFG["stats_compute"])
-    return dict(stats=shown, stats_compute=compute, jobs=compute, log_errors=bool(E.CFG["log_errors"]),
+    return dict(access=True, stats=shown, stats_compute=compute, jobs=compute, log_errors=bool(E.CFG["log_errors"]),
                 sensitivity=shown, show_config=shown and bool(E.CFG["show_config"]))
 
 
@@ -913,6 +913,15 @@ class Handler(BaseHTTPRequestHandler):
             self.server.reading.release()
         return self.reply(200, answer)
 
+    def entrances(self, allowed, account):
+        """What can be entered now in the web interface; does not need the collector."""
+        try:
+            found = entrances.read(account, allowed)
+        except Exception as exc:     # dashboard.db busy or unreadable
+            print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
+            return self.reply(503, dict(error="cannot read the YSocial database"))
+        return self.reply(200, dict(api=API, web_url=E.CFG["web_url"] or None) | found)
+
     def do_GET(self):
         found = self.caller()
         if not found:
@@ -947,6 +956,8 @@ class Handler(BaseHTTPRequestHandler):
             if visible is not None:
                 self.export_data(int(wanted[1]), wanted[2] or E.CFG["language"], bool(wanted[3]), visible)
             return
+        if self.path == "/api/v1/access":
+            return self.entrances(allowed, account)
         if self.path == "/api/v1/stats/experiments":
             return self.listing(allowed)
         if self.path == "/api/v1/jobs":

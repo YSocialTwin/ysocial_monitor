@@ -24,6 +24,7 @@ jobs:
       - run: python tests/smoke.py --ui
       - run: python tests/stats_smoke.py
       - run: python tests/web_restart_smoke.py
+      - run: python tests/access_smoke.py
 
   operations:
     strategy:

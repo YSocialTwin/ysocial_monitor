@@ -68,6 +68,7 @@ All require `Authorization: Bearer <token>`, except login.
 | `POST /api/v1/login` | `{"email", "password", "device"}` → `{"token", "expires", "user"}` |
 | `POST /api/v1/logout` | Revokes the login token used |
 | `/api/v1/status` | Sample time and age, counts, scheduler, machine resources with one hour of history, alerts, experiment summaries (with `platform_type` and `simulator_type`), and the configured `web_url` |
+| `/api/v1/access` | The experiments whose web interface is loaded: `id`, `name`, `platform_type`, `path` to open it and, when self-registration offers it, `signup_path`. Paths are relative to `web_url`. Read from the YSocial database, so it answers also without the collector |
 | `/api/v1/experiments/<id>` | One experiment, with statistics, trend and clients |
 | `GET /api/v1/experiments/<id>/stats?lang=en\|it` | [Statistics](#statistics) as sections, groups and blocks |
 | `GET /api/v1/stats/experiments` | Per visible experiment: `stats` (`ready`, `partial`, `stale`, `none`) and, for copies, `group` and `group_name` |
