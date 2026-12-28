@@ -231,6 +231,15 @@ CLIENT_DECIDES = re.compile("archetype")        # dropped from the server when t
 SERVER_DECIDES = re.compile("stress_?reward")   # one for the whole experiment: dropped from the clients
 
 
+# Meaningless without agents that use a model, yet written all the same, with default values.
+OF_MODELS = re.compile(r"(^|_)llm(_|$)|^memory(_|$)")
+
+
+def rules_only(clients, llm):
+    """Whether no agent uses a language model: YSocial says so (``llm`` False), or every client does."""
+    return llm is False or bool(clients) and all(dig(data, "agents", "llm_agents") == [None] for _, data in clients)
+
+
 def component(title, document, language):
     pick = 1 if language == "it" else 0
     found = {}
@@ -252,7 +261,7 @@ def dig(document, *keys):
     return document
 
 
-def highlights(server, clients, language):
+def highlights(server, clients, language, no_model):
     """The few figures that tell one run from another."""
     pick = 1 if language == "it" else 0
 
@@ -264,7 +273,6 @@ def highlights(server, clients, language):
                     return value
         return None
 
-    no_model = all(dig(client, "agents", "llm_agents") == [None] for _, client in clients) and bool(clients)
     found = [
         (("Platform", "Piattaforma"), first("platform_type")),
         (("Days", "Giorni"), first("simulation.num_days", "simulation.days", "num_days")),
@@ -288,13 +296,20 @@ def highlights(server, clients, language):
     return out
 
 
-def arrange(documents, language="en"):
-    """``documents``: ``server`` (dict) and ``clients`` (name and dict each), filtered."""
+def arrange(documents, language="en", llm=None):
+    """``documents``: ``server`` (dict) and ``clients`` (name and dict each), filtered.
+
+    ``llm``: whether YSocial records that the experiment has LLM agents, None when it does not say.
+    """
     server = documents.get("server") or {}
     clients = [(str(c.get("name") or ""), c.get("data") or {}) for c in documents.get("clients") or []]
+    no_model = rules_only(clients, llm)
+    if no_model:
+        server = without(server, OF_MODELS)
+        clients = [(name, without(data, OF_MODELS)) for name, data in clients]
     parts = [component("Server", without(server, CLIENT_DECIDES) if clients else server, language)]
     clients = [(name, without(data, SERVER_DECIDES)) for name, data in clients]
     for index, (name, data) in enumerate(clients, 1):
         title = "Client" if len(clients) == 1 else name or f"Client {index}"
         parts.append(component(title, data, language))
-    return dict(highlights=highlights(server, clients, language), components=[p for p in parts if p["subjects"]])
+    return dict(highlights=highlights(server, clients, language, no_model), components=[p for p in parts if p["subjects"]])

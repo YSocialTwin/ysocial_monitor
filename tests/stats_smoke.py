@@ -322,6 +322,22 @@ def check_setup_view():
             for c in out["components"]}
     assert keys["Server"] == {"simulation.num_days", "stress_reward.enabled", "stress_reward_enabled"}, keys
     assert keys["Client"] == {"simulation.agent_archetypes.enabled"}, keys
+    # Without LLM agents nothing about models is said, on either side.
+    model = dict(llm=dict(model="m", temperature=0.9), llm_v=dict(model="v"), simulation=dict(num_days=1),
+                 agents=dict(llm_agents=[], llm_v_agent="v", memory_backend="x", max_length_thread_reading=5),
+                 logging=dict(enable_llm_usage_log=True))
+    kept = {"simulation.num_days", "agents.max_length_thread_reading"}
+    for agents, llm in (([], False), ([None], None)):
+        model["agents"]["llm_agents"] = agents
+        out = setup_view.arrange(dict(server=model, clients=[dict(name="c", data=model)]), "en", llm=llm)
+        for part in out["components"]:
+            found = {e["key"] for s in part["subjects"] for g in s["groups"] for e in g["entries"]}
+            assert found == kept, (part["title"], found)
+        shown = {h["label"]: h["value"] for h in out["highlights"]}
+        assert shown["Model"] == "None (rules)" and "Temperature" not in shown, shown
+    model["agents"]["llm_agents"] = ["m"]
+    out = setup_view.arrange(dict(server={}, clients=[dict(name="c", data=model)]), "en", llm=True)
+    assert {h["label"]: h["value"] for h in out["highlights"]}["Model"] == "m", out["highlights"]
 
 
 def charts(data):

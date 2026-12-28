@@ -836,7 +836,7 @@ class Handler(BaseHTTPRequestHandler):
             found = stats.configuration(experiment)
             answer |= dict(blocks=report.configuration(found["parameters"], language), files=found["files"],
                           total=found["total"], size=found["size"],
-                          **setup_view.arrange(found["documents"], language))
+                          **setup_view.arrange(found["documents"], language, llm=stats.uses_llm(experiment)))
         except stats.Unavailable as exc:
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             answer |= dict(available=False, reason=exc.code)

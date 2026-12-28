@@ -163,6 +163,16 @@ def folder_of(experiment):
     return name
 
 
+def uses_llm(experiment):
+    """What YSocial records about the agents of the experiment using a language model; None if it says nothing."""
+    try:
+        with closing(E.ro(E.DB)) as db:
+            row = db.execute("select llm_agents_enabled from exps where idexp=?", (experiment,)).fetchone()
+    except Exception:       # an older dashboard database has no such column
+        return None
+    return None if not row or row[0] is None else bool(row[0])
+
+
 def known_experiments(visible=None):
     """What the bridge needs to group experiments; ``visible`` limits them to what the caller may see."""
     with closing(E.ro(E.DB)) as db:

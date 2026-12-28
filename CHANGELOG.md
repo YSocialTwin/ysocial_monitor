@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.12.2
+
+- Parameters by subject: for an experiment without LLM agents, what concerns language models and agent memory
+  is left out, on the server and on the clients; YSocial writes default values there that are not used.
+
 ## 4.12.1
 
 - Parameters by subject: archetypes are shown from the clients only, stress and reward from the server only,
