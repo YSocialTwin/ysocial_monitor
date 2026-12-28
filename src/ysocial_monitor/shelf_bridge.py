@@ -379,8 +379,10 @@ def configuration(experiments, request, mode):
     folder = Path(row["path"])
     listed = detail.files(folder, found)
     if mode == "config":
-        return dict(parameters=compare._parameters_of(folder), files=listed["files"], total=listed["total"],
-                    size=listed["size"])
+        documents = dict(server=detail.server(found)["raw"],
+                         clients=[dict(name=c["name"], data=c["raw"]) for c in detail.clients(found)])
+        return dict(parameters=compare._parameters_of(folder), documents=documents, files=listed["files"],
+                    total=listed["total"], size=listed["size"])
     wanted = request["path"]
     one = next((f for f in listed["files"] if f["path"] == wanted and f["kind"] == "configuration"), None)
     path = folder / wanted

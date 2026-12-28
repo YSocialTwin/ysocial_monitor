@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.12.0
+
+- The configuration of an experiment is also given arranged by subject, with readable names and the form that suits
+  each setting (`highlights`, `components`); logs and backups are no longer listed among its files.
+
 ## 4.11.0
 
 - Statistics: the degree distributions at any day (`?at=`), every fitted distribution in a table, counts that can be read per agent, and the network hour by hour, computed only on request (`"hourly": true`).

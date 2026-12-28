@@ -24,7 +24,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, accounts, engine as E, export, logs, stats, webctl, report
+from . import __version__, accounts, engine as E, export, logs, setup_view, stats, webctl, report
 
 API = 1
 # Reading a request is held to 10 s; a phone on a slow link needs longer to receive the answer.
@@ -835,7 +835,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             found = stats.configuration(experiment)
             answer |= dict(blocks=report.configuration(found["parameters"], language), files=found["files"],
-                           total=found["total"], size=found["size"])
+                          total=found["total"], size=found["size"],
+                          **setup_view.arrange(found["documents"], language))
         except stats.Unavailable as exc:
             print("ysocial-monitor api:", E.clean(exc), file=sys.stderr)
             answer |= dict(available=False, reason=exc.code)

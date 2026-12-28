@@ -17,7 +17,7 @@ from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from ysocial_monitor import api, engine as E, logs, report, settings, stats, export
+from ysocial_monitor import api, engine as E, logs, report, settings, stats, export, setup_view
 
 STUB = {
     "__init__.py": "__version__ = '0-stub'\n",
@@ -291,6 +291,30 @@ def check_filter_and_tables():
                    for b in report.sensitivity([visibility(0.5), visibility(0.75)], None, "en"))
 
 
+def check_setup_view():
+    """Parameters by subject: each in the form that suits it, unknown ones kept, idle parts left out."""
+    client = dict(client_name="c", llm=dict(model="m", port=11434, llm_max_tokens=-1),
+                  simulation=dict(num_days=3, note="remark", actions_likelihood=dict(post=3, share=1, cast=0),
+                                  hourly_activity={"0": 0.5, "23": 0.5}, activity_profiles=dict(Night="0,1,x,30"),
+                                  opinion_dynamics=None, something_new=7),
+                  opinion_dynamics=dict(enabled=True, opinion_groups=dict(Low=[0, 0.5])))
+    server = dict(platform_type="microblogging", address="<hidden>", database=dict(type="sqlite", sqlite=dict(a=1),
+                                                                                  mysql=dict(b=2)))
+    out = setup_view.arrange(dict(server=server, clients=[dict(name="c", data=client)]), "en")
+    assert [h["value"] for h in out["highlights"]][:3] == ["Microblogging", "3", "1"], out["highlights"]
+    found = {e["key"]: (s["key"], e) for c in out["components"] for s in c["subjects"]
+             for g in s["groups"] for e in g["entries"]}
+    share = found["simulation.actions_likelihood"][1]
+    assert [i["text"] for i in share["items"]] == ["75%", "25%"] and share["unused"] == ["Cast"], share
+    assert found["simulation.hourly_activity"][1]["values"][23] == 0.5
+    assert found["simulation.activity_profiles"][1]["rows"][0]["hours"] == [0, 1]
+    assert found["opinion_dynamics.opinion_groups"][1]["items"][0]["to"] == 0.5
+    assert found["llm.port"][0] == "system" and found["llm.port"][1]["value"] == "11434"
+    assert found["llm.llm_max_tokens"][1]["value"] == "No limit"
+    assert "simulation.something_new" in found and "database.sqlite.a" in found
+    assert not {"address", "simulation.note", "client_name", "database.mysql.b"} & set(found), sorted(found)
+
+
 def charts(data):
     return [b for s in data["sections"] for g in s["groups"] for b in g["blocks"] if b["type"] == "chart"]
 
@@ -369,6 +393,7 @@ def main():
     check_logs()
     check_cancel()
     check_filter_and_tables()
+    check_setup_view()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp).resolve()
         os.environ["SIMSHELF_HOME"] = str(tmp / "shelf")

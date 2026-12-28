@@ -335,8 +335,12 @@ def configuration(experiment):
     if "error" in raw:
         raise Unavailable(raw["error"], "The folder of this experiment is not on this machine.")
     raw["parameters"] = {key: shown(value, key) for key, value in raw["parameters"].items()}
+    raw["documents"] = shown(raw.get("documents") or {})
+    # Logs and backups are not part of how a run was set up.
+    listed = [f for f in raw["files"] if f["kind"] not in ("log", "extra")]
     raw["files"] = [dict(path=f["path"], kind=f["kind"], size=f["size"], viewable=f["kind"] == "configuration")
-                    for f in raw["files"]]
+                    for f in listed]
+    raw["total"], raw["size"] = len(listed), sum(f["size"] for f in listed)
     return raw
 
 

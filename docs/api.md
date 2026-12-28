@@ -138,3 +138,9 @@ With `web_restart = true`, the status of an administrator (or of a token made on
 `ready` says that the systemd unit is watching. States of `unstick`: `idle`, `running`, `done` (the web answers), `still_stuck`, `not_picked_up`. States of `restart`: `idle`, `asked`, `running`, `done`, `failed` (`code`: `stuck`, `unknown`, `port_taken`, `no_answer`, `busy`, `error`), `not_picked_up`. `connections` counts those of the web port before acting: `established`, `close_wait`, `waiting`.
 
 - `POST /api/v1/web/unstick` and `POST /api/v1/web/restart`, no body: 202 with `web_control`; 403 if disabled or not an administrator; 409 if already going on or just done.
+
+`GET /api/v1/experiments/<id>/config` also returns `highlights` (label, value) and `components` (server and each
+client), each with `subjects` holding `groups` of `entries`. The `kind` of an entry says how to show it: `value`,
+`text`, `flag` (`on`), `chips` (`items`), `shares` (`items` with `value` from 0 to 1, `unused`), `profile` (24
+`values`), `hours` (`rows`), `matrix` (`names`, `rows`), `ranges` (`items` with `from` and `to`). Logs and backups
+are left out of `files`.
